@@ -130,7 +130,15 @@ class Prepared {
   final Map<String, Item> byUrl;
   final Map<String, Map<String, List<Item>>> titles;
   final String fp; // empreinte de la liste brute (savoir si une actualisation n'apporte rien de neuf)
-  Prepared(this.items, this.byKind, this.byUrl, this.titles, this.fp);
+  final Map<String, List<Item>> recent; // « derniers ajouts » par type, triés hors de l'écran principal
+  Prepared(this.items, this.byKind, this.byUrl, this.titles, this.fp, [this.recent = const {}]);
+}
+
+/// Les 200 derniers ajouts d'une liste (plus récent d'abord).
+List<Item> recentOf(List<Item> lst, int want) {
+  if (!lst.take(200).any((i) => i.added.isNotEmpty)) return lst.reversed.take(want).toList();
+  final keyed = [for (final i in lst) (i.addedInt, i)]..sort((a, b) => b.$1.compareTo(a.$1));
+  return [for (final e in keyed.take(want)) e.$2];
 }
 
 /// Empreinte rapide (liens + noms) : deux listes identiques donnent la même.
@@ -245,7 +253,8 @@ Prepared prepareLibrary((List<Item>, bool, Set<String>, bool) a) {
     }
     byKind.putIfAbsent(it.kind, () => []).add(it);
   }
-  return Prepared(its, byKind, byUrl, titles, libFingerprint(raw));
+  return Prepared(its, byKind, byUrl, titles, libFingerprint(raw),
+      {for (final e in byKind.entries) e.key: recentOf(e.value, 200)});
 }
 
 class CatTile {
@@ -386,7 +395,8 @@ class AppState extends ChangeNotifier {
     }
     downloads.init();
     _maintT = Timer.periodic(const Duration(minutes: 10), (_) => maintenanceTick());
-    Timer(const Duration(seconds: 90), maintenanceTick);
+    // actualisation automatique en attente : retentée toutes les 2 minutes, dès que la télécommande est au repos
+    _idleT = Timer.periodic(const Duration(minutes: 2), (_) => _idleRefresh());
     if ((cfg['admin'] as Map)['enabled'] == true) unawaited(setAdmin(true));
     final srcs = sources;
     if (srcs.isNotEmpty) {
@@ -513,7 +523,9 @@ class AppState extends ChangeNotifier {
         ready = true;
         notifyListeners();
         // liste Xtream enregistrée incomplète (chaînes ou séries manquantes) : nouvel essai en arrière-plan, une fois
-        if (src['type'] == 'xtream' && !_retried.contains(sid) &&
+        // (pas à chaque démarrage : seulement si la liste date de plus de 6 h — sinon le serveur n'en a simplement pas)
+        final age = DateTime.now().millisecondsSinceEpoch ~/ 1000 - ((src['updated_ts'] as num?)?.toInt() ?? 0);
+        if (src['type'] == 'xtream' && !_retried.contains(sid) && age > 6 * 3600 &&
             ((byKind['live'] ?? const []).isEmpty || (byKind['series'] ?? const []).isEmpty)) {
           _retried.add(sid);
           log('Liste enregistrée incomplète : nouveau chargement depuis le serveur');
@@ -652,6 +664,8 @@ class AppState extends ChangeNotifier {
       ..addAll(prep.titles);
     _remapSaved();
     libVersion++;
+    _recentMemo.clear();
+    prep.recent.forEach((k, v) => _recentMemo[k] = (libVersion, v));
   }
 
   // Tri « derniers ajouts » calculé une seule fois par version de bibliothèque
@@ -662,15 +676,7 @@ class AppState extends ChangeNotifier {
   List<Item> recent(String kind, int n) {
     final memo = _recentMemo[kind];
     if (memo != null && memo.$1 == libVersion && memo.$2.length >= n) return memo.$2.take(n).toList();
-    final lst = byKind[kind] ?? [];
-    final want = max(n, 40);
-    List<Item> top;
-    if (!lst.take(200).any((i) => i.added.isNotEmpty)) {
-      top = lst.reversed.take(want).toList();
-    } else {
-      final keyed = [for (final i in lst) (i.addedInt, i)]..sort((a, b) => b.$1.compareTo(a.$1));
-      top = [for (final e in keyed.take(want)) e.$2];
-    }
+    final top = recentOf(byKind[kind] ?? [], max(n, 200));
     _recentMemo[kind] = (libVersion, top);
     return top.take(n).toList();
   }
@@ -1177,13 +1183,26 @@ class AppState extends ChangeNotifier {
   // ------------------------------------------------------------ maintenance
   DateTime _lastClean = DateTime.fromMillisecondsSinceEpoch(0);
 
+  Timer? _idleT;
+  void _idleRefresh() {
+    final h = (pset['auto_refresh_h'] as num? ?? 24).toInt();
+    final src = currentSource;
+    final upd = (src?['updated_ts'] as num?)?.toInt() ?? 0;
+    if (h > 0 && src != null && !loading && !playing && idle &&
+        DateTime.now().millisecondsSinceEpoch ~/ 1000 - upd > h * 3600) {
+      log('Actualisation automatique de « ${src['name']} » (télécommande au repos)');
+      unawaited(setSource('${src['id']}', force: true));
+    }
+  }
+
   Future<void> maintenanceTick() async {
     final now = DateTime.now();
     if (pset['auto_backup'] != false) await autoBackup();
     final h = (pset['auto_refresh_h'] as num? ?? 24).toInt();
     final src = currentSource;
     final upd = (src?['updated_ts'] as num?)?.toInt() ?? 0;
-    if (h > 0 && src != null && !loading && now.millisecondsSinceEpoch ~/ 1000 - upd > h * 3600 && !playing) {
+    // seulement quand la télécommande est au repos (l'actualisation occupe le processeur : saccades si l'on navigue)
+    if (h > 0 && src != null && !loading && now.millisecondsSinceEpoch ~/ 1000 - upd > h * 3600 && !playing && idle) {
       log('Actualisation automatique de « ${src['name']} »');
       unawaited(setSource('${src['id']}', force: true));
     }
@@ -1191,6 +1210,10 @@ class AppState extends ChangeNotifier {
     if (autoCacheRelax(cfg)) log('Profil AUTO : connexion stable, mémoire tampon ramenée à ${cfg['auto_live_cache']} s');
     save();
   }
+
+  /// Dernière touche de télécommande / clavier ou toucher d'écran.
+  DateTime lastInput = DateTime.now();
+  bool get idle => DateTime.now().difference(lastInput) > const Duration(minutes: 3);
 
   /// Vrai pendant la lecture (pas d'actualisation automatique à ce moment-là).
   bool playing = false;

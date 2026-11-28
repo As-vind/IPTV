@@ -90,6 +90,14 @@ class _NetImgState extends State<NetImg> {
   }
 }
 
+/// Largeur de décodage d'une image = sa taille réelle à l'écran (arrondie par paliers de 40 px).
+/// Une jaquette décodée trop grande prend 3 à 4 fois plus de mémoire : sur TV, le cache d'images
+/// se vidait sans cesse et les jaquettes étaient redécodées à chaque passage (saccades).
+int decodeWidth(BuildContext c, double logical) {
+  final px = logical * MediaQuery.devicePixelRatioOf(c);
+  return ((px / 40).ceil() * 40).clamp(120, 720);
+}
+
 /// Carte cliquable, compatible télécommande (bordure rouge au focus).
 class FocusTile extends StatefulWidget {
   final Widget Function(bool focused) builder;
@@ -117,10 +125,13 @@ class _FocusTileState extends State<FocusTile> {
       onLongPress: widget.onLongPress,
       onFocusChange: (f) => setState(() => _focus = f),
       onHover: (h) => setState(() => _hover = h),
-      child: AnimatedScale(
-        scale: _focus ? 1.05 : 1.0,
-        duration: const Duration(milliseconds: 140),
-        child: widget.builder(on),
+      // chaque carte se redessine seule (grossissement au focus) sans redessiner toute la rangée
+      child: RepaintBoundary(
+        child: AnimatedScale(
+          scale: _focus ? 1.05 : 1.0,
+          duration: const Duration(milliseconds: 140),
+          child: widget.builder(on),
+        ),
       ),
     );
   }
@@ -258,7 +269,7 @@ class PosterCard extends StatelessWidget {
               border: Border.all(color: on ? kAccent : Colors.transparent, width: 2.5),
             ),
             child: Stack(fit: StackFit.expand, children: [
-              NetImg(item.logo, fallbackText: item.title.isEmpty ? item.name : item.title, radius: 8, cacheWidth: 360),
+              NetImg(item.logo, fallbackText: item.title.isEmpty ? item.name : item.title, radius: 8, cacheWidth: decodeWidth(context, w)),
               if (item.logo.isEmpty)
                 Positioned(
                   left: 8, right: 8, bottom: 10,
@@ -322,10 +333,10 @@ class WideCard extends StatelessWidget {
                         gradient: LinearGradient(colors: [Color(0xFF232A3D), Color(0xFF10131B)],
                             begin: Alignment.topLeft, end: Alignment.bottomRight)),
                     padding: EdgeInsets.fromLTRB(w * .2, h * .14, w * .2, h * .3),
-                    child: NetImg(image, fallbackText: overlay.isEmpty ? title : overlay, fit: BoxFit.contain, radius: 0, cacheWidth: 400),
+                    child: NetImg(image, fallbackText: overlay.isEmpty ? title : overlay, fit: BoxFit.contain, radius: 0, cacheWidth: decodeWidth(context, w * .6)),
                   )
                 else
-                  NetImg(image, fallbackText: title, radius: 0, cacheWidth: 640),
+                  NetImg(image, fallbackText: title, radius: 0, cacheWidth: decodeWidth(context, w)),
                 if (overlay.isNotEmpty)
                   const DecoratedBox(
                     decoration: BoxDecoration(

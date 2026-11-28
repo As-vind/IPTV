@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -33,7 +34,13 @@ Future<void> main() async {
   final ic = PaintingBinding.instance.imageCache;
   final low = state.hwTier == 'low' || state.sys.lowRam || (state.sys.totalMb > 0 && state.sys.totalMb < 2600);
   ic.maximumSizeBytes = (low ? 40 : state.sys.isTv ? 70 : 120) << 20;
-  ic.maximumSize = low ? 250 : 500;
+  ic.maximumSize = low ? 600 : 1000; // images décodées à leur taille d'affichage : bien plus nombreuses dans le même budget
+  // activité de l'utilisateur : les tâches lourdes (actualisation automatique) attendent qu'il soit au repos
+  HardwareKeyboard.instance.addHandler((_) {
+    state.lastInput = DateTime.now();
+    return false;
+  });
+  GestureBinding.instance.pointerRouter.addGlobalRoute((_) => state.lastInput = DateTime.now());
   runApp(IptvApp(state: state));
 }
 
