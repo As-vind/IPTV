@@ -33,7 +33,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Android : « Direct » = la puce vidéo dessine elle-même l'image à l'écran (4K/HDR fluides, très peu de
   /// processeur). « Compatible » = chaque image est recopiée pour être traitée (permet luminosité, netteté…
   /// mais saccade en 4K sur la plupart des TV).
-  bool get _direct => Platform.isAndroid && _s.pset['hwdec'] != false && '${_s.pset['vout'] ?? 'direct'}' == 'direct';
+  bool get _direct => Platform.isAndroid && _s.pset['hwdec'] != false && '${_s.pset['vout2'] ?? 'copy'}' == 'direct';
   VideoControllerConfiguration _videoConfig() =>
       _direct ? const VideoControllerConfiguration(vo: 'mediacodec_embed', hwdec: 'mediacodec') : const VideoControllerConfiguration();
   late final AppState _s = AppScope.read(context);
@@ -262,6 +262,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else {
       await set('slang', kLang3[sl == 'auto' ? a : sl] ?? 'fr');
       await set('sid', 'auto');
+    }
+    if (Platform.isAndroid && !_direct) {
+      // Rendu allégé (équivalent du profil « fast » de mpv) : en 4K / HDR, les filtres de qualité de mpv
+      // (mesure de crête HDR, mise à l'échelle avancée, lissage) coûtent trop cher aux puces des TV → saccades.
+      for (final e in const {
+        'hdr-compute-peak': 'no', 'scale': 'bilinear', 'dscale': 'bilinear', 'cscale': 'bilinear',
+        'interpolation': 'no', 'deband': 'no', 'correct-downscaling': 'no', 'linear-downscaling': 'no',
+        'sigmoid-upscaling': 'no', 'dither-depth': 'no', 'vd-lavc-dr': 'yes',
+      }.entries) {
+        await set(e.key, e.value);
+      }
     }
     await set('af', st['normalize'] == true ? 'lavfi=[dynaudnorm=f=250:g=15]' : '');
     await set('audio-spdif', st['passthrough'] == true ? 'ac3,eac3,dts,dts-hd,truehd' : '');
@@ -684,22 +695,75 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  final FocusNode _playFocus = FocusNode();
+
   void _poke() {
+    final wasHidden = !_showUi;
     setState(() => _showUi = true);
+    // le panneau réapparaît : la télécommande est placée sur Lecture/Pause
+    if (wasHidden) WidgetsBinding.instance.addPostFrameCallback((_) => _playFocus.requestFocus());
     _hideT?.cancel();
-    _hideT = Timer(const Duration(seconds: 4), () {
-      if (mounted && _playing && !_showList) setState(() => _showUi = false);
+    _hideT = Timer(const Duration(seconds: 6), () {
+      if (mounted && _playing && !_showList) {
+        setState(() => _showUi = false);
+        // panneau caché : la télécommande revient au lecteur (← → pour se déplacer, OK pour pause)
+        _focus.requestFocus();
+      }
     });
   }
 
-  void _seekRel(int secs) {
+  // Déplacement dans la vidéo : les appuis rapprochés s'additionnent (la position du lecteur arrive en retard),
+  // et un bandeau au centre indique le saut et l'heure d'arrivée.
+  Duration? _seekTo;
+  DateTime _seekAt = DateTime(0);
+  String _osd = '';
+  Timer? _osdT, _seekT;
+  int _osdSum = 0;
+
+  void _seekRel(int secs, {bool showUi = true}) {
     if (_live || _dur <= Duration.zero) return;
-    var t = _pos + Duration(seconds: secs);
+    final now = DateTime.now();
+    final chain = _seekTo != null && now.difference(_seekAt) < const Duration(milliseconds: 1500);
+    var t = (chain ? _seekTo! : _pos) + Duration(seconds: secs);
     if (t < Duration.zero) t = Duration.zero;
-    if (t > _dur) t = _dur;
-    _player.seek(t);
+    if (t > _dur - const Duration(seconds: 3)) t = _dur - const Duration(seconds: 3);
+    _osdSum = chain ? _osdSum + secs : secs;
+    _seekTo = t;
+    _seekAt = now;
+    // le vrai saut est envoyé quand les appuis s'arrêtent (pas de rafale de requêtes au serveur)
+    _seekT?.cancel();
+    _seekT = Timer(const Duration(milliseconds: 350), () => _player.seek(_seekTo!));
+    final a = _osdSum.abs();
+    final amount = a >= 60 ? '${a ~/ 60} min${a % 60 > 0 ? ' ${a % 60} s' : ''}' : '$a s';
+    setState(() => _osd = '${_osdSum < 0 ? '⏪  −' : '⏩  +'}$amount   →   ${fmtMs(t.inMilliseconds)}');
+    _osdT?.cancel();
+    _osdT = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _osd = '');
+    });
+    if (showUi) _poke();
+  }
+
+  void _togglePause() {
+    _player.playOrPause();
+    setState(() => _osd = _playing ? '❚❚  Pause' : '▶  Lecture');
+    _osdT?.cancel();
+    _osdT = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _osd = '');
+    });
     _poke();
   }
+
+  /// Pas de saut selon la durée d'appui (flèche maintenue) : 10 s, puis 30 s, puis 1 min, puis 10 min.
+  int _holdStep(KeyEvent e) {
+    if (e is! KeyRepeatEvent) {
+      _repeats = 0;
+      return 10;
+    }
+    _repeats++;
+    return _repeats < 6 ? 10 : _repeats < 14 ? 30 : _repeats < 26 ? 60 : 600;
+  }
+
+  int _repeats = 0;
 
   void _prev() {
     if (_index > 0) _open(_index - 1);
@@ -721,20 +785,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _next();
         return KeyEventResult.handled;
       }
+      // commandes sans afficher le panneau : ← → reculer / avancer (maintenir = sauts plus grands), OK = pause
       if (!_live && k == LogicalKeyboardKey.arrowLeft) {
-        _seekRel(-10);
+        _seekRel(-_holdStep(e), showUi: false);
         return KeyEventResult.handled;
       }
       if (!_live && k == LogicalKeyboardKey.arrowRight) {
-        _seekRel(30);
+        _seekRel(_holdStep(e), showUi: false);
+        return KeyEventResult.handled;
+      }
+      if (!_live && e is KeyDownEvent &&
+          (k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter ||
+              k == LogicalKeyboardKey.gameButtonA)) {
+        _togglePause();
         return KeyEventResult.handled;
       }
       _poke();
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.mediaPlayPause || k == LogicalKeyboardKey.space) {
-      _player.playOrPause();
-      _poke();
+    if (k == LogicalKeyboardKey.mediaPlayPause || k == LogicalKeyboardKey.space ||
+        k == LogicalKeyboardKey.mediaPlay || k == LogicalKeyboardKey.mediaPause) {
+      _togglePause();
+      return KeyEventResult.handled;
+    }
+    if (!_live && (k == LogicalKeyboardKey.mediaFastForward || k == LogicalKeyboardKey.mediaRewind)) {
+      _seekRel(k == LogicalKeyboardKey.mediaRewind ? -30 : 30);
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.channelUp) {
@@ -794,6 +869,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _saveProgress();
     _hideT?.cancel();
+    _osdT?.cancel();
+    _seekT?.cancel();
+    _playFocus.dispose();
     _saveT?.cancel();
     _errT?.cancel();
     _dogT?.cancel();
@@ -807,6 +885,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     WidgetsBinding.instance.addPostFrameCallback((_) => _s.touch());
     super.dispose();
+  }
+
+  /// Bouton de saut (−10 min … +10 min), bien visible à la télécommande.
+  Widget _jump(int secs) {
+    final a = secs.abs();
+    final label = '${secs < 0 ? '−' : '+'}${a >= 60 ? '${a ~/ 60} min' : '$a s'}';
+    return OutlinedButton(
+      onPressed: () => _seekRel(secs),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: Colors.white,
+        backgroundColor: Colors.black.withValues(alpha: .45),
+        side: const BorderSide(color: Colors.white38),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        minimumSize: const Size(64, 36),
+      ).copyWith(
+        backgroundColor: WidgetStateProperty.resolveWith(
+            (st) => st.contains(WidgetState.focused) ? kAccent : Colors.black.withValues(alpha: .45)),
+        side: WidgetStateBorderSide.resolveWith((st) =>
+            st.contains(WidgetState.focused) ? const BorderSide(color: Colors.white, width: 3) : const BorderSide(color: Colors.white38)),
+      ),
+      child: Text(label, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+    );
   }
 
   Widget _btn(IconData icon, VoidCallback? onTap, {double size = 30, String? tip}) => IconButton(
@@ -851,6 +951,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
           child: Stack(fit: StackFit.expand, children: [
             Video(controller: _ctrl, controls: NoVideoControls, fill: Colors.black),
             if (_buffering && _error.isEmpty) const Center(child: CircularProgressIndicator(color: kAccent)),
+            if (_osd.isNotEmpty)
+              Align(
+                alignment: const Alignment(0, -.55),
+                child: IgnorePointer(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+                    decoration: BoxDecoration(color: const Color(0xCC0B0E14), borderRadius: BorderRadius.circular(14)),
+                    child: Text(_osd, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                  ),
+                ),
+              ),
             if (_error.isNotEmpty)
               Center(
                 child: Container(
@@ -865,6 +976,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
               duration: const Duration(milliseconds: 220),
               child: IgnorePointer(
                 ignoring: !_showUi,
+                child: ExcludeFocus(
+                excluding: !_showUi,
                 child: Stack(fit: StackFit.expand, children: [
                   const DecoratedBox(
                     decoration: BoxDecoration(
@@ -896,25 +1009,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       const Spacer(),
                       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                         _btn(Icons.skip_previous, _index > 0 ? _prev : null, size: 34, tip: 'Précédent'),
-                        if (!_live) _btn(Icons.replay_10, () => _seekRel(-10), size: 34),
+                        if (!_live) _btn(Icons.replay_10, () => _seekRel(-10), size: 34, tip: 'Reculer de 10 s'),
                         const SizedBox(width: 10),
                         Container(
                           decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
                           child: IconButton(
                             autofocus: true,
+                            focusNode: _playFocus,
                             iconSize: 38,
                             color: kBg,
-                            onPressed: () {
-                              _player.playOrPause();
-                              _poke();
-                            },
+                            onPressed: _togglePause,
                             icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
                           ),
                         ),
                         const SizedBox(width: 10),
-                        if (!_live) _btn(Icons.forward_30, () => _seekRel(30), size: 34),
+                        if (!_live) _btn(Icons.forward_10, () => _seekRel(10), size: 34, tip: 'Avancer de 10 s'),
                         _btn(Icons.skip_next, _index < widget.items.length - 1 ? _next : null, size: 34, tip: 'Suivant'),
                       ]),
+                      // sauts précis : −10 min, −1 min, −30 s, −5 s | +5 s, +30 s, +1 min, +10 min
+                      if (!_live && durMs > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 14),
+                          child: Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
+                            for (final d in const [-600, -60, -30, -5, 5, 30, 60, 600]) _jump(d),
+                          ]),
+                        ),
                       const Spacer(),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -922,7 +1041,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           if (!_live && durMs > 0) ...[
                             Text(fmtMs(_dragValue?.toInt() ?? posMs), style: const TextStyle(fontSize: 12)),
                             Expanded(
-                              child: SliderTheme(
+                              child: ExcludeFocus(
+                                child: SliderTheme(
                                 data: SliderTheme.of(context).copyWith(
                                   activeTrackColor: kAccent, inactiveTrackColor: Colors.white24, thumbColor: Colors.white,
                                   trackHeight: 3, overlayShape: SliderComponentShape.noOverlay,
@@ -938,6 +1058,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                     _poke();
                                   },
                                 ),
+                              ),
                               ),
                             ),
                             Text(fmtMs(durMs), style: const TextStyle(fontSize: 12)),
@@ -971,6 +1092,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ]),
                   ),
                 ]),
+                ),
               ),
             ),
             if (_showDiag)
