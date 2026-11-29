@@ -44,7 +44,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // (images figées). ExoPlayer, le lecteur natif d'Android, envoie l'image de la puce vidéo directement à l'écran.
   vp.VideoPlayerController? _exo;
   bool _exoOff = false; // ExoPlayer a échoué sur ce contenu : repli sur mpv
-  bool get _useExo => Platform.isAndroid && !_live && !_exoOff && '${_s.pset['engine'] ?? 'exo'}' == 'exo';
+  bool get _useExo {
+    if (!Platform.isAndroid || _live || _exoOff) return false;
+    final e = '${_s.pset['engine'] ?? 'auto'}';
+    if (e == 'mpv') return false;
+    if (e == 'exo') return true;
+    // automatique : seuls les contenus 4K / UHD (là où mpv saccade) passent par ExoPlayer
+    final it = _cur;
+    return _uhd.hasMatch('${it.name} ${it.group} ${_variants.isEmpty ? '' : _variants[_vidx].name}');
+  }
+
+  static final _uhd = RegExp(r'4k|uhd|2160|ultra[\s._-]*hd|hdr|dolby\s*vision|\bdv\b', caseSensitive: false);
 
   void _exoTick() {
     final c = _exo;
