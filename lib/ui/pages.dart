@@ -13,6 +13,7 @@ import 'layout.dart';
 import 'nav.dart';
 import 'octo.dart';
 import 'scope.dart';
+import 'search.dart';
 import 'settings.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -349,6 +350,7 @@ class _HomePageState extends State<HomePage> {
       // seulement Jellyfin (ou liste IPTV pas encore là) : la partie locale s'affiche quand même
       return ListView(padding: const EdgeInsets.only(bottom: 90), children: [
         const PageTitle('Accueil'),
+        const SearchEntry(scope: 'local'),
         OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s)),
         ...localRows(context, s),
       ]);
@@ -365,6 +367,7 @@ class _HomePageState extends State<HomePage> {
               collapsed: widget.collapsed)
         else
           const PageTitle('Accueil'),
+        const SearchEntry(),
         OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s)),
         ...localRows(context, s),
         ChannelsRow(key: ValueKey('ch-${s.libVersion}'), title: 'Les chaînes du moment', channels: s.trendingChannels(24),
@@ -422,6 +425,7 @@ class _MediaPageState extends State<MediaPage> {
     if (all.isEmpty) {
       return ListView(children: [
         PageTitle(title, top: widget.collapsed ? 96 : 38),
+        if (s.localItems.isNotEmpty) SearchEntry(scope: kind),
         ...localRows(context, s, only: kind),
         Padding(
           padding: const EdgeInsets.all(34),
@@ -446,6 +450,7 @@ class _MediaPageState extends State<MediaPage> {
               newUrls: recent.map((e) => e.url).toSet(), collapsed: widget.collapsed)
         else
           PageTitle(title, top: widget.collapsed ? 96 : 38),
+        SearchEntry(scope: kind),
         OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s, kind: kind)),
         ...localRows(context, s, only: kind),
         trendingRow(s, kind),
@@ -660,6 +665,7 @@ class LocalPage extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 90),
       children: [
         PageTitle('🏠 Jellyfin · vos films et séries', top: collapsed ? 96 : 38),
+        if (s.localItems.isNotEmpty) const SearchEntry(scope: 'local'),
         if (s.localLoading && s.localItems.isEmpty)
           Padding(padding: EdgeInsets.all(34), child: Center(child: CircularProgressIndicator(color: kAccent)))
         else if (s.localItems.isEmpty)

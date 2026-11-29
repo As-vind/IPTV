@@ -771,18 +771,41 @@ class AppState extends ChangeNotifier {
         return c.first;
       }
     }
+    // pas dans la liste IPTV : peut-être dans Jellyfin (bibliothèque locale)
+    for (final t in [title, original]) {
+      if (t.isEmpty) continue;
+      final k = titleKey(t);
+      final hits = (localByKind[kind] ?? const <Item>[]).where((i) => titleKey(i.title) == k).toList();
+      if (hits.isEmpty) continue;
+      return hits.firstWhere((x) => year.isNotEmpty && x.year == year, orElse: () => hits.first);
+    }
     return null;
   }
 
   List<Item> titlesWithActor(String name) {
     final urls = _actorIndex[norm(name)] ?? {};
-    return items.where((i) => urls.contains(i.url)).toList();
+    return [...items, ...localItems].where((i) => urls.contains(i.url)).toList();
   }
 
-  List<Item> search(String query, String kind, {int limit = 80}) {
+  static final _yearRe = RegExp(r'^(19|20)\d\d$');
+
+  /// Recherche par mots du titre et/ou par année (« 2024 », « dune 2021 »).
+  /// [local] : dans Jellyfin au lieu de la liste IPTV.
+  List<Item> search(String query, String kind, {int limit = 80, bool local = false}) {
     final terms = norm(query).split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
     if (terms.isEmpty) return [];
-    return (byKind[kind] ?? []).where((i) => terms.every(i.q.contains)).take(limit).toList();
+    final years = terms.where(_yearRe.hasMatch).toList();
+    final words = terms.where((t) => !_yearRe.hasMatch(t)).toList();
+    final pool = (local ? localByKind : byKind)[kind] ?? const <Item>[];
+    bool ok(Item i) {
+      if (!words.every(i.q.contains)) return false;
+      for (final y in years) {
+        if (i.year != y && !i.q.contains(y)) return false;
+      }
+      return true;
+    }
+
+    return pool.where(ok).take(limit).toList();
   }
 
   List<Item> trendingChannels(int n) {

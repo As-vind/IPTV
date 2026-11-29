@@ -572,7 +572,7 @@ class PageTitle extends StatelessWidget {
       child: Row(children: [
         Expanded(
           child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: u.phone ? 28 : 38, fontWeight: FontWeight.w900, color: Colors.white)),
+              style: TextStyle(fontSize: u.phone ? 28 : 38, fontWeight: FontWeight.w900, color: kInk)),
         ),
         if (right != null) right!,
       ]),
