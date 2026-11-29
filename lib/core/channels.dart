@@ -344,10 +344,10 @@ const List<Setting> kSettings = [
   ]),
   Setting('Chaînes', 'upgrade', 'Revenir à une meilleure qualité quand la connexion est stable', 'bool', true),
   Setting('Vidéo', 'hwdec', 'Accélération matérielle', 'bool', true),
-  Setting('Vidéo', 'engine', 'Lecteur des films et séries (Android)', 'choice', 'auto', choices: [
-    ('auto', 'Automatique — ExoPlayer pour la 4K / UHD, mpv pour le reste (recommandé)'),
-    ('exo', 'ExoPlayer pour tout'),
-    ('mpv', 'mpv pour tout (sous-titres intégrés, réglages d’image)'),
+  Setting('Vidéo', 'engine2', 'Lecteur (Android)', 'choice', 'exo', choices: [
+    ('exo', 'ExoPlayer pour films et séries — fluide en 4K / HDR, sous-titres et pistes audio (recommandé)'),
+    ('all', 'ExoPlayer pour tout, y compris la TV en direct'),
+    ('mpv', 'mpv pour tout (réglages luminosité / netteté)'),
   ]),
   Setting('Vidéo', 'vout2', 'Rendu vidéo (Android)', 'choice', 'copy', choices: [
     ('copy', 'Standard (recommandé)'),

@@ -44,6 +44,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {{
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
+        // lecteur vidéo natif ExoPlayer (voir ExoView.kt)
+        flutterEngine.platformViewsController.registry.registerViewFactory("asvind/exo", ExoFactory(flutterEngine.dartExecutor.binaryMessenger))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "iptv/system").setMethodCallHandler {{ call, result ->
             val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             when (call.method) {{
@@ -75,6 +77,9 @@ class MainActivity : FlutterActivity() {{
     }}
 }}
 """)
+    # lecteur ExoPlayer natif, dans le même paquet que MainActivity
+    exo = open(os.path.join(ROOT, "tool/android/ExoView.kt"), encoding="utf-8").read().replace("__PKG__", pkg)
+    open(os.path.join(os.path.dirname(ma), "ExoView.kt"), "w", encoding="utf-8").write(exo)
 s2 = open(man, encoding="utf-8").read()
 if "largeHeap" not in s2:
     s2 = s2.replace("<application", '<application\n        android:largeHeap="true"', 1)
@@ -180,3 +185,20 @@ t = open(pbx, encoding="utf-8").read()
 t = re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = [\d.]+;", "IPHONEOS_DEPLOYMENT_TARGET = 13.0;", t)
 open(pbx, "w", encoding="utf-8").write(t)
 print("Plateformes configurées.")
+
+# ---------------- Android : bibliothèques ExoPlayer (Media3) pour le lecteur natif
+MEDIA3 = "1.9.1"
+for gname in ("android/app/build.gradle.kts", "android/app/build.gradle"):
+    gp = os.path.join(ROOT, gname)
+    if not os.path.exists(gp):
+        continue
+    g = open(gp, encoding="utf-8").read()
+    if "androidx.media3" not in g:
+        mods = ["exoplayer", "exoplayer-hls", "exoplayer-dash", "ui"]
+        if gname.endswith(".kts"):
+            deps = "\n".join(f'    implementation("androidx.media3:media3-{m}:{MEDIA3}")' for m in mods)
+        else:
+            deps = "\n".join(f"    implementation 'androidx.media3:media3-{m}:{MEDIA3}'" for m in mods)
+        g += "\ndependencies {\n" + deps + "\n}\n"
+        open(gp, "w", encoding="utf-8").write(g)
+    break
