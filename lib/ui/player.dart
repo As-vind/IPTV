@@ -134,7 +134,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         start: ra != null && ra.inSeconds > 2 ? ra : Duration.zero,
         aLang: a,
         sLang: sl == 'off' ? null : (sl == 'auto' ? a : sl),
-        bufferSec: mins > 0 ? mins * 60 : (_live ? _s.prof.liveCache.clamp(15, 120) : 90));
+        bufferSec: mins > 0 ? mins * 60 : (_live ? _s.prof.liveCache.clamp(15, 120).toInt() : 90));
     final asp = '${st['aspect'] ?? 'auto'}';
     if (asp == 'fill' || asp == 'stretch') unawaited(c.resize(asp));
   }
