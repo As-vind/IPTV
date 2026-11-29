@@ -28,6 +28,7 @@ const _nav = [
   _NavDef('home', Icons.home_outlined, 'Accueil'),
   _NavDef('movie', Icons.movie_outlined, 'Films'),
   _NavDef('series', Icons.theaters_outlined, 'Séries'),
+  _NavDef('local', Icons.home_work_outlined, 'Jellyfin'),
   _NavDef('live', Icons.tv_outlined, 'Chaînes TV'),
   _NavDef('favorites', Icons.favorite_border, 'Ma liste'),
   _NavDef('downloads', Icons.download_outlined, 'Téléchargés'),
@@ -76,6 +77,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
         'home' => HomePage(collapsed: collapsed),
         'movie' => MediaPage(kind: 'movie', collapsed: collapsed),
         'series' => MediaPage(kind: 'series', collapsed: collapsed),
+        'local' => LocalPage(collapsed: collapsed),
         'live' => LivePage(collapsed: collapsed),
         'favorites' => _Titled(title: 'Ma liste', collapsed: collapsed, child: const FavoritesView()),
         'downloads' => DownloadsView(collapsed: collapsed),
@@ -300,7 +302,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
             Expanded(
               child: ListView(padding: EdgeInsets.zero, children: [
                 for (final n in _nav)
-                  if (n.key != 'downloads' || s.downloadsEnabled) _navItem(n, f),
+                  if ((n.key != 'downloads' || s.downloadsEnabled) && (n.key != 'local' || s.localSources.isNotEmpty)) _navItem(n, f),
                 _profileItem(s),
               ]),
             ),
@@ -340,7 +342,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
   Widget _profileItem(AppState s) => Align(alignment: Alignment.centerLeft, child: _avatarMenu(s, size: 34, withName: true));
 
   Widget _sourcePicker(AppState s) {
-    final srcs = s.sources;
+    final srcs = s.iptvSources; // la liste IPTV ; Jellyfin a sa propre rubrique
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
@@ -432,6 +434,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
           tab('home', text: 'Accueil'),
           tab('movie', text: 'Films'),
           tab('series', text: 'Séries'),
+          if (s.localSources.isNotEmpty) tab('local', text: 'Jellyfin'),
           tab('live', text: 'Chaînes TV'),
           tab('favorites', icon: Icons.favorite_border),
           if (s.downloadsEnabled) tab('downloads', icon: Icons.download_outlined),

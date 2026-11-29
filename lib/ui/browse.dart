@@ -15,7 +15,8 @@ class BrowseView extends StatefulWidget {
   final String kind;
   final String? initialGroup;
   final bool compact;
-  const BrowseView({super.key, required this.kind, this.initialGroup, this.compact = false});
+  final bool local; // bibliothèque Jellyfin (locale) au lieu de la liste IPTV
+  const BrowseView({super.key, required this.kind, this.initialGroup, this.compact = false, this.local = false});
   @override
   State<BrowseView> createState() => _BrowseViewState();
 }
@@ -40,7 +41,7 @@ class _BrowseViewState extends State<BrowseView> {
   }
 
   List<Item> _filtered(AppState s) {
-    var res = s.byKind[widget.kind] ?? [];
+    var res = (widget.local ? s.localByKind : s.byKind)[widget.kind] ?? [];
     if (_country != '*') res = res.where((i) => i.country == _country).toList();
     if (_group != '*') res = res.where((i) => i.group == _group).toList();
     if (_q.isNotEmpty) {
@@ -83,7 +84,7 @@ class _BrowseViewState extends State<BrowseView> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final pool = s.byKind[widget.kind] ?? [];
+    final pool = (widget.local ? s.localByKind : s.byKind)[widget.kind] ?? [];
     final countryCounts = <String, int>{};
     for (final i in pool) {
       countryCounts[i.country] = (countryCounts[i.country] ?? 0) + 1;

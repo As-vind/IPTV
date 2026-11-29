@@ -29,6 +29,13 @@ Future<void> showSourceDialog(BuildContext context,
       if (context.mounted) toast(context, 'Source « ${edit['name']} » supprimée.');
       return;
     }
+    // IPTV ↔ Jellyfin : c'est une autre source, on l'ajoute sans toucher à celle qu'on modifiait
+    if ((edit['type'] == 'jellyfin') != (src['type'] == 'jellyfin')) {
+      src['id'] = AppState.newId();
+      s.addSource(src);
+      if (context.mounted) toast(context, 'Nouvelle source « ${src['name']} » ajoutée — « ${edit['name']} » est conservée.');
+      return;
+    }
     final keep = {for (final k in ['epg', 'epg_auto', 'updated_ts']) if (edit.containsKey(k)) k: edit[k]};
     final changedLink = ['type', 'url', 'server', 'user', 'password', 'live_ext'].any((k) => '${edit[k]}' != '${src[k]}');
     edit
@@ -76,9 +83,9 @@ class _SourceDialogState extends State<_SourceDialog> {
     _name.text = '${e['name'] ?? ''}';
     if (e['type'] == 'jellyfin') {
       _mode = _Mode.jellyfin;
-      _server.text = '${e['server'] ?? ''}';
-      _user.text = '${e['user'] ?? ''}';
-      _pass.text = '${e['password'] ?? ''}';
+      _jfServer.text = '${e['server'] ?? ''}';
+      _jfUser.text = '${e['user'] ?? ''}';
+      _jfPass.text = '${e['password'] ?? ''}';
     } else if (e['type'] == 'xtream') {
       _mode = _Mode.xtream;
       _server.text = '${e['server'] ?? ''}';
@@ -98,6 +105,10 @@ class _SourceDialogState extends State<_SourceDialog> {
   final _server = TextEditingController();
   final _user = TextEditingController();
   final _pass = TextEditingController();
+  // Jellyfin a ses propres champs : rien n'est partagé avec le compte Xtream
+  final _jfServer = TextEditingController();
+  final _jfUser = TextEditingController();
+  final _jfPass = TextEditingController();
   String _ext = 'ts';
   String? _err;
   bool _busy = false;
@@ -180,9 +191,9 @@ class _SourceDialogState extends State<_SourceDialog> {
           if ((got['name'] ?? '').isNotEmpty) _name.text = got['name']!;
           if (got['type'] == 'jellyfin') {
             _mode = _Mode.jellyfin;
-            _server.text = got['server'] ?? '';
-            _user.text = got['user'] ?? '';
-            _pass.text = got['password'] ?? '';
+            _jfServer.text = got['server'] ?? '';
+            _jfUser.text = got['user'] ?? '';
+            _jfPass.text = got['password'] ?? '';
           } else if (got['type'] == 'xtream') {
             _mode = _Mode.xtream;
             _server.text = got['server'] ?? '';
@@ -255,8 +266,8 @@ class _SourceDialogState extends State<_SourceDialog> {
           'id': id, 'type': 'm3u', 'name': _name.text.trim().isEmpty ? (u?.host ?? 'Liste M3U') : _name.text.trim(), 'url': url,
         });
       case _Mode.jellyfin:
-        final srv = _server.text.trim();
-        if (srv.isEmpty || _user.text.trim().isEmpty) {
+        final srv = _jfServer.text.trim();
+        if (srv.isEmpty || _jfUser.text.trim().isEmpty) {
           return setState(() => _err = 'Adresse du serveur Jellyfin et identifiant requis.');
         }
         setState(() {
@@ -264,7 +275,7 @@ class _SourceDialogState extends State<_SourceDialog> {
           _err = null;
         });
         // vérification immédiate de la connexion : l'erreur s'affiche ici plutôt qu'après l'ajout
-        final probe = <String, dynamic>{'server': srv, 'user': _user.text.trim(), 'password': _pass.text, 'device': widget.edit?['device']};
+        final probe = <String, dynamic>{'server': srv, 'user': _jfUser.text.trim(), 'password': _jfPass.text, 'device': widget.edit?['device']};
         try {
           final cl = JellyfinClient.of(probe);
           await cl.login();
@@ -272,7 +283,7 @@ class _SourceDialogState extends State<_SourceDialog> {
           Navigator.pop(context, <String, dynamic>{
             'id': id, 'type': 'jellyfin',
             'name': _name.text.trim().isEmpty ? 'Jellyfin' : _name.text.trim(),
-            'server': cl.base, 'user': _user.text.trim(), 'password': _pass.text,
+            'server': cl.base, 'user': _jfUser.text.trim(), 'password': _jfPass.text,
             'token': cl.token, 'uid': cl.uid, 'device': cl.deviceId,
           });
         } catch (e) {
@@ -397,12 +408,12 @@ class _SourceDialogState extends State<_SourceDialog> {
             ] else if (_mode == _Mode.file)
               ..._fileSection()
             else if (_mode == _Mode.jellyfin) ...[
-              TvTextField(controller: _server, keyboardType: TextInputType.url, label: 'Adresse du serveur Jellyfin',
+              TvTextField(controller: _jfServer, keyboardType: TextInputType.url, label: 'Adresse du serveur Jellyfin',
                   hint: 'http://192.168.1.20:8096'),
               const SizedBox(height: 10),
-              TvTextField(controller: _user, label: 'Utilisateur Jellyfin'),
+              TvTextField(controller: _jfUser, label: 'Utilisateur Jellyfin'),
               const SizedBox(height: 10),
-              TvTextField(controller: _pass, obscure: true, label: 'Mot de passe (vide si aucun)'),
+              TvTextField(controller: _jfPass, obscure: true, label: 'Mot de passe (vide si aucun)'),
               const SizedBox(height: 8),
               if (_busy) LinearProgressIndicator(minHeight: 3, color: kAccent, backgroundColor: kBorder2),
               const SizedBox(height: 6),

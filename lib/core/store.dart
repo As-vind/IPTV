@@ -398,11 +398,76 @@ class AppState extends ChangeNotifier {
     // actualisation automatique en attente : retentée toutes les 2 minutes, dès que la télécommande est au repos
     _idleT = Timer.periodic(const Duration(minutes: 2), (_) => _idleRefresh());
     if ((cfg['admin'] as Map)['enabled'] == true) unawaited(setAdmin(true));
-    final srcs = sources;
+    final srcs = iptvSources;
     if (srcs.isNotEmpty) {
       final sid = srcs.any((s) => s['id'] == cfg['last_source']) ? cfg['last_source'] as String : srcs.first['id'] as String;
       unawaited(setSource(sid));
     }
+    if (localSources.isNotEmpty) unawaited(loadLocal());
+  }
+
+  // ------------------------------------------------------------ bibliothèque locale (Jellyfin), séparée de l'IPTV
+  List<Item> localItems = [];
+  Map<String, List<Item>> localByKind = {'movie': [], 'series': []};
+  bool localLoading = false;
+  List<Map<String, dynamic>> get iptvSources => sources.where((x) => x['type'] != 'jellyfin').toList();
+  List<Map<String, dynamic>> get localSources => sources.where((x) => x['type'] == 'jellyfin').toList();
+  bool isLocal(Item it) => it.streamId.startsWith('jf:') || it.seriesId.startsWith('jf:');
+
+  /// Les derniers ajouts locaux (plus récents d'abord).
+  List<Item> localRecent(String kind, int n) => recentOf(localByKind[kind] ?? const [], n);
+
+  /// Charge les serveurs Jellyfin (depuis l'enregistrement, ou depuis le serveur si [force] ou rien d'enregistré).
+  Future<void> loadLocal({String? only, bool force = false}) async {
+    final srcs = localSources;
+    localLoading = true;
+    notifyListeners();
+    final per = <String, List<Item>>{};
+    for (final src in srcs) {
+      final sid = '${src['id']}';
+      final path = _cachePath(sid);
+      final cached = File(path).existsSync();
+      final net = !cached || (force && (only == null || only == sid));
+      try {
+        if (!net) {
+          final (its, _) = await compute(_loadCache, path);
+          per[sid] = its;
+          continue;
+        }
+        final res = await compute(refreshWorker, <String, dynamic>{
+          'src': Map<String, dynamic>.from(src), 'cache': path, 'kids': false,
+          'hidden': const <String>[], 'dedupe': false, 'oldFp': '',
+        });
+        res.patch.forEach((k, v) => src[k] = v);
+        src['updated_ts'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        save();
+        per[sid] = res.raw;
+        log('Jellyfin « ${src['name']} » : ${res.raw.length} films et séries');
+        final urls = [for (final i in res.raw) if (i.logo.isNotEmpty) i.logo];
+        unawaited(DiskImage.prefetch(urls, parallel: 6, max: 3000).then((n) {
+          if (n > 0) log('Jellyfin : $n jaquettes mises en cache');
+        }));
+      } catch (e) {
+        log('⚠ Jellyfin « ${src['name']} » injoignable : $e');
+        if (cached) {
+          try {
+            per[sid] = (await compute(_loadCache, path)).$1;
+          } catch (_) {}
+        }
+      }
+    }
+    final all = [for (final l in per.values) ...l];
+    localItems = all;
+    localByKind = {
+      'movie': [for (final i in all) if (i.kind == 'movie') i],
+      'series': [for (final i in all) if (i.kind == 'series') i],
+    };
+    for (final it in all) {
+      byUrl[it.url] = it;
+    }
+    libVersion++;
+    localLoading = false;
+    notifyListeners();
   }
 
   bool get askProfileAtStart => profiles.length > 1;
@@ -496,6 +561,11 @@ class AppState extends ChangeNotifier {
   Future<void> setSource(String sid, {bool force = false}) async {
     final i = sources.indexWhere((s) => s['id'] == sid);
     if (i < 0) return;
+    // Jellyfin ne remplace jamais la liste IPTV : il alimente la bibliothèque « locale », à côté
+    if (sources[i]['type'] == 'jellyfin') {
+      await loadLocal(only: sid, force: force);
+      return;
+    }
     // fiche toujours modifiable (une source tout juste ajoutée pouvait n'accepter que du texte)
     var src = sources[i];
     try {
@@ -594,6 +664,9 @@ class AppState extends ChangeNotifier {
     setSource(src['id'] as String, force: true);
   }
 
+  /// Vrai si [sid] est un serveur Jellyfin (bibliothèque locale).
+  bool isLocalSource(String sid) => sources.any((x) => x['id'] == sid && x['type'] == 'jellyfin');
+
   Future<void> deleteSource(String sid) async {
     sources.removeWhere((s) => s['id'] == sid);
     try {
@@ -605,8 +678,9 @@ class AppState extends ChangeNotifier {
     if (currentSource?['id'] == sid) {
       currentSource = null;
       _applyLibrary([], '');
-      if (sources.isNotEmpty) unawaited(setSource(sources.first['id'] as String));
+      if (iptvSources.isNotEmpty) unawaited(setSource(iptvSources.first['id'] as String));
     }
+    unawaited(loadLocal());
     save();
     notifyListeners();
   }
@@ -659,6 +733,9 @@ class AppState extends ChangeNotifier {
     items = prep.items;
     byKind = prep.byKind;
     byUrl = prep.byUrl;
+    for (final it in localItems) {
+      byUrl[it.url] = it;
+    }
     _titles
       ..clear()
       ..addAll(prep.titles);
@@ -880,9 +957,10 @@ class AppState extends ChangeNotifier {
     }
     _metaRunning++;
     try {
+      final src = isLocal(item) ? null : currentSource; // fiche d'un élément Jellyfin : pas de requête au serveur IPTV
       return await (item.kind == 'series'
-          ? seriesMeta(currentSource, item, tmdbKey, lang)
-          : movieMeta(currentSource, item, tmdbKey, lang)).timeout(const Duration(seconds: 25));
+          ? seriesMeta(src, item, tmdbKey, lang)
+          : movieMeta(src, item, tmdbKey, lang)).timeout(const Duration(seconds: 25));
     } finally {
       _metaRunning--;
       if (_metaQueue.isNotEmpty) _metaQueue.removeAt(0).complete();
@@ -1186,6 +1264,15 @@ class AppState extends ChangeNotifier {
   Timer? _idleT;
   void _idleRefresh() {
     final h = (pset['auto_refresh_h'] as num? ?? 24).toInt();
+    if (h > 0 && !localLoading && !playing && idle) {
+      for (final src in localSources) {
+        final upd = (src['updated_ts'] as num?)?.toInt() ?? 0;
+        if (DateTime.now().millisecondsSinceEpoch ~/ 1000 - upd > h * 3600) {
+          unawaited(loadLocal(only: '${src['id']}', force: true));
+          break;
+        }
+      }
+    }
     final src = currentSource;
     final upd = (src?['updated_ts'] as num?)?.toInt() ?? 0;
     if (h > 0 && src != null && !loading && !playing && idle &&

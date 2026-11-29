@@ -29,6 +29,14 @@ void openPerson(BuildContext context, {required String name, int? id, String pho
       builder: (_) => PersonScreen(name: name, tmdbId: id, photo: photo, role: role)));
 }
 
+/// Films ou séries de Jellyfin (bibliothèque locale).
+void openLocal(BuildContext context, String kind) {
+  Navigator.of(context).push(MaterialPageRoute(builder: (_) => Scaffold(
+        appBar: AppBar(title: Text('🏠 Jellyfin · ${kind == 'movie' ? 'Films' : 'Séries'}')),
+        body: BrowseView(kind: kind, compact: true, local: true),
+      )));
+}
+
 void openCategory(BuildContext context, CatTile t) {
   if (t.special) {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => Scaffold(

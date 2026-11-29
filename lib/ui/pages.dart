@@ -108,7 +108,25 @@ List<CardData> resumeCards(BuildContext context, AppState s, {String? kind}) {
   return out;
 }
 
+/// Rangées « Local » (Jellyfin) : films et séries de vos disques, bien séparés de l'IPTV.
+List<Widget> localRows(BuildContext context, AppState s, {String? only}) => [
+      for (final (k, label) in const [('movie', 'Films'), ('series', 'Séries')])
+        if ((only == null || only == k) && (s.localByKind[k] ?? const []).isNotEmpty)
+          OctoRow(
+            title: '🏠 Local · $label (Jellyfin)',
+            style: CardStyle.posterSm,
+            onMore: () => openLocal(context, k),
+            items: [
+              for (final it in s.localRecent(k, 40))
+                CardData(title: it.title, image: it.logo, lib: it, fetchMeta: false, onTap: () => openItem(context, it)),
+            ],
+          ),
+    ];
+
 List<CardData> tileCards(BuildContext context, AppState s, String kind, {int limit = 24}) => [
+      if ((s.localByKind[kind] ?? const []).isNotEmpty)
+        CardData(title: '🏠 Jellyfin (local)', sub: '${s.localByKind[kind]!.length} ${kind == 'movie' ? 'films' : 'séries'}',
+            c1: 0xFF1A5FD8, onTap: () => openLocal(context, kind)),
       if ((s.byKind[kind] ?? const []).isNotEmpty)
       for (final t in s.categories(kind, limit: limit, special: true))
         CardData(title: t.name, sub: t.sub, c1: t.special ? 0xFF2A3140 : 0, onTap: () => openCategory(context, t)),
@@ -327,6 +345,14 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     if (s.sources.isEmpty) return const _Welcome();
+    if (s.items.isEmpty && s.localItems.isNotEmpty && (s.iptvSources.isEmpty || !s.loading)) {
+      // seulement Jellyfin (ou liste IPTV pas encore là) : la partie locale s'affiche quand même
+      return ListView(padding: const EdgeInsets.only(bottom: 90), children: [
+        const PageTitle('Accueil'),
+        OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s)),
+        ...localRows(context, s),
+      ]);
+    }
     if (s.items.isEmpty) return const _Loading();
     _prepare(s);
     final news = [...s.recent('movie', 8), ...s.recent('series', 6)]..sort((a, b) => b.addedInt.compareTo(a.addedInt));
@@ -340,6 +366,7 @@ class _HomePageState extends State<HomePage> {
         else
           const PageTitle('Accueil'),
         OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s)),
+        ...localRows(context, s),
         ChannelsRow(key: ValueKey('ch-${s.libVersion}'), title: 'Les chaînes du moment', channels: s.trendingChannels(24),
             onMore: () => openRoot(context, 'live')),
         trendingRow(s, 'movie'),
@@ -395,6 +422,7 @@ class _MediaPageState extends State<MediaPage> {
     if (all.isEmpty) {
       return ListView(children: [
         PageTitle(title, top: widget.collapsed ? 96 : 38),
+        ...localRows(context, s, only: kind),
         Padding(
           padding: const EdgeInsets.all(34),
           child: emptyLibrary(s, s.loading ? 'Chargement…' : 'Rien ici pour le moment.'),
@@ -419,6 +447,7 @@ class _MediaPageState extends State<MediaPage> {
         else
           PageTitle(title, top: widget.collapsed ? 96 : 38),
         OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s, kind: kind)),
+        ...localRows(context, s, only: kind),
         trendingRow(s, kind),
         OctoRow(title: '', style: CardStyle.tile, items: tileCards(context, s, kind)),
         OctoRow(
@@ -614,4 +643,54 @@ Widget emptyLibrary(AppState s, String msg) {
       ),
     ],
   ]);
+}
+
+
+// ---------------------------------------------------------------- Jellyfin (bibliothèque locale)
+class LocalPage extends StatelessWidget {
+  final bool collapsed;
+  const LocalPage({super.key, this.collapsed = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final movies = s.localByKind['movie'] ?? const <Item>[];
+    final series = s.localByKind['series'] ?? const <Item>[];
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 90),
+      children: [
+        PageTitle('🏠 Jellyfin · vos films et séries', top: collapsed ? 96 : 38),
+        if (s.localLoading && s.localItems.isEmpty)
+          const Padding(padding: EdgeInsets.all(34), child: Center(child: CircularProgressIndicator(color: kAccent)))
+        else if (s.localItems.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(34),
+            child: Text('Aucun film ni série reçu du serveur Jellyfin. Vérifiez qu\'il est allumé, puis Paramètres → Sources → Actualiser.',
+                style: TextStyle(color: kMuted)),
+          )
+        else ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(32, 0, 32, 10),
+            child: Wrap(spacing: 10, runSpacing: 10, children: [
+              if (movies.isNotEmpty)
+                FilledButton.icon(
+                    autofocus: true,
+                    onPressed: () => openLocal(context, 'movie'),
+                    icon: const Icon(Icons.movie_outlined),
+                    label: Text('Tous les films (${movies.length})')),
+              if (series.isNotEmpty)
+                FilledButton.icon(
+                    autofocus: movies.isEmpty,
+                    onPressed: () => openLocal(context, 'series'),
+                    icon: const Icon(Icons.theaters_outlined),
+                    label: Text('Toutes les séries (${series.length})')),
+            ]),
+          ),
+          OctoRow(title: 'Reprendre', style: CardStyle.resume,
+              items: resumeCards(context, s).where((c) => c.lib != null && s.isLocal(c.lib!)).toList()),
+          ...localRows(context, s),
+        ],
+      ],
+    );
+  }
 }
