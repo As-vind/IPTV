@@ -225,13 +225,13 @@ class _NavButtonState extends State<NavButton> {
 
 class Pill extends StatelessWidget {
   final String text;
-  final Color color;
+  final Color? color; // couleur d'accent du thème par défaut
   final double size;
-  Pill(this.text, {super.key, this.color = kAccent, this.size = 10});
+  const Pill(this.text, {super.key, this.color, this.size = 10});
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(6)),
+        decoration: BoxDecoration(color: color ?? kAccent, borderRadius: BorderRadius.circular(6)),
         child: Text(text, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: size, letterSpacing: .3)),
       );
 }
