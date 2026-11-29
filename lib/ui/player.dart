@@ -708,7 +708,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         void put(String k, dynamic v) {
           _s.setSetting(k, v);
           setSt(() {});
-          _applyLive();
+          if (_exo != null) {
+            if (k == 'aspect') _exo!.resize('$v');
+          } else {
+            _applyLive();
+          }
         }
 
         Widget slider(String k) {
@@ -753,7 +757,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Text('Image et son', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 8),
-                for (final k in ['brightness', 'contrast', 'saturation', 'sharpness']) slider(k),
+                if (_exo == null)
+                  for (final k in ['brightness', 'contrast', 'saturation', 'sharpness']) slider(k)
+                else
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text('Luminosité, contraste et netteté : réglez-les sur la TV (lecteur ExoPlayer, image directe).',
+                        style: TextStyle(color: kMuted)),
+                  ),
                 choice('aspect'),
                 choice('deinterlace'),
                 Row(children: [
@@ -1151,7 +1162,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           },
           child: Stack(fit: StackFit.expand, children: [
             if (_exo != null)
-              ExoVideo(ctl: _exo!)
+              // la vue vidéo native ne doit jamais prendre la télécommande (sinon on reste bloqué dans l'image)
+              ExcludeFocus(child: ExoVideo(ctl: _exo!))
             else
               Video(controller: _ctrl, controls: NoVideoControls, fill: Colors.black),
             if (_buffering && _error.isEmpty) const Center(child: CircularProgressIndicator(color: kAccent)),

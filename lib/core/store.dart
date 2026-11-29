@@ -25,7 +25,7 @@ import 'text.dart';
 import 'xtream.dart';
 
 const String kAppTitle = 'IPTV Player';
-const String kAppVersion = '2.8';
+const String kAppVersion = '3.0';
 
 /// Clé TMDB intégrée (jaquettes, fonds, acteurs). Un secret GitHub TMDB_KEY, s'il existe, la remplace.
 const String _kTmdbDefault =

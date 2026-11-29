@@ -50,7 +50,7 @@ Qt = QtCore.Qt
 #  Chemins & constantes
 # --------------------------------------------------------------------------- #
 APP_TITLE = "IPTV Player"
-APP_VERSION = "2.8"
+APP_VERSION = "3.0"
 APP_AUTHOR = "Asvind"
 FROZEN = getattr(sys, "frozen", False)
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -601,7 +601,7 @@ class JellyfinClient:
         self.device = src["device"]
 
     def _headers(self):
-        auth = (f'MediaBrowser Client="Asvind IPTV", Device="IPTV Player", DeviceId="{self.device}", Version="2.8"'
+        auth = (f'MediaBrowser Client="Asvind IPTV", Device="IPTV Player", DeviceId="{self.device}", Version="3.0"'
                 + (f', Token="{self.token}"' if self.token else ""))
         h = {"X-Emby-Authorization": auth, "Accept": "application/json"}
         if self.token:

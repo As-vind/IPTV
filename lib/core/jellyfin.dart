@@ -37,7 +37,7 @@ class JellyfinClient {
   }
 
   String get _authHeader =>
-      'MediaBrowser Client="Asvind IPTV", Device="IPTV Player", DeviceId="$deviceId", Version="2.8"'
+      'MediaBrowser Client="Asvind IPTV", Device="IPTV Player", DeviceId="$deviceId", Version="3.0"'
       '${token.isNotEmpty ? ', Token="$token"' : ''}';
 
   Map<String, String> get _h => {'X-Emby-Authorization': _authHeader, if (token.isNotEmpty) 'X-Emby-Token': token};
