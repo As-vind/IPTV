@@ -108,9 +108,11 @@ class _SourceDialogState extends State<_SourceDialog> {
   // envoi depuis un autre appareil
   LanImport? _lan;
   StreamSubscription<(String, List<int>)>? _lanSub;
+  final _okFocus = FocusNode();
 
   @override
   void dispose() {
+    _okFocus.dispose();
     _lanSub?.cancel();
     _lan?.stop();
     super.dispose();
@@ -168,10 +170,12 @@ class _SourceDialogState extends State<_SourceDialog> {
       if (got is (String, List<int>)) {
         setState(() => _mode = _Mode.file);
         await _gotFile(got.$1, got.$2);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _okFocus.requestFocus());
       } else if (got is Map<String, String>) {
         // lien collé sur le téléphone : il arrive dans les champs, l'utilisateur vérifie puis valide
         setState(() {
           _err = null;
+          if ((got['name'] ?? '').isNotEmpty) _name.text = got['name']!;
           if (got['type'] == 'xtream') {
             _mode = _Mode.xtream;
             _server.text = got['server'] ?? '';
@@ -182,7 +186,9 @@ class _SourceDialogState extends State<_SourceDialog> {
             _url.text = got['url'] ?? '';
           }
         });
-        toast(context, 'Lien reçu ✓ — vérifiez puis validez.');
+        toast(context, 'Lien reçu ✓ — appuyez sur OK pour ajouter.');
+        // la télécommande est placée directement sur le bouton de validation
+        WidgetsBinding.instance.addPostFrameCallback((_) => _okFocus.requestFocus());
       }
     } catch (e) {
       await _lan?.stop();
@@ -437,6 +443,7 @@ class _SourceDialogState extends State<_SourceDialog> {
           ),
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annuler')),
         FilledButton(
+          focusNode: _okFocus,
           onPressed: _busy ? null : _ok,
           child: Text(replacing ? 'Remplacer' : editing ? 'Enregistrer' : 'Ajouter'),
         ),

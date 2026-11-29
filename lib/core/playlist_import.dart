@@ -60,6 +60,13 @@ class LanImport {
 
   /// Analyse un texte collé : lien get.php (compte Xtream), lien M3U, ou « serveur identifiant motdepasse ».
   static Map<String, String>? parseLink(Map<String, dynamic> b) {
+    final r = _parseLink(b);
+    final name = '${b['name'] ?? ''}'.trim();
+    if (r != null && name.isNotEmpty) r['name'] = name.length > 60 ? name.substring(0, 60) : name;
+    return r;
+  }
+
+  static Map<String, String>? _parseLink(Map<String, dynamic> b) {
     final server = '${b['server'] ?? ''}'.trim(), user = '${b['user'] ?? ''}'.trim(), pwd = '${b['password'] ?? ''}'.trim();
     if (server.isNotEmpty && user.isNotEmpty && pwd.isNotEmpty) {
       return {'type': 'xtream', 'server': server, 'user': user, 'password': pwd};
@@ -112,8 +119,10 @@ class LanImport {
           res.write('Aucun lien reconnu. Collez un lien M3U (http://…) ou un lien Xtream (…get.php?username=…&password=…), '
               'ou remplissez serveur, identifiant et mot de passe.');
         } else {
-          _links.add(link);
           res.write('ok');
+          await res.close();
+          _links.add(link);
+          return;
         }
       } else if (req.method == 'POST' && req.uri.path == '/upload') {
         final b = BytesBuilder(copy: false);
@@ -127,8 +136,11 @@ class LanImport {
           res.statusCode = 422;
           res.write("Ce fichier n'est pas une liste M3U (aucune ligne #EXTINF).");
         } else {
-          _files.add((name, data));
           res.write('ok');
+          await res.close();
+          final label = Uri.decodeComponent(req.headers.value('x-label') ?? '').trim();
+          _files.add((label.isNotEmpty ? '$label.m3u' : name, data));
+          return;
         }
       } else {
         res.headers.contentType = ContentType.html;
@@ -142,8 +154,11 @@ class LanImport {
   }
 
   Future<void> stop() async {
-    await _srv?.close(force: true);
+    final srv = _srv;
     _srv = null;
+    // on laisse une seconde aux réponses en cours pour partir (sinon le téléphone affiche « Load failed »)
+    await Future<void>.delayed(const Duration(seconds: 1));
+    await srv?.close(force: true);
   }
 
   static Future<String?> localIp() async {
@@ -173,6 +188,7 @@ button{margin-top:10px;width:100%;padding:14px;border:0;border-radius:999px;back
 .ok{color:#5ad17e}.err{color:#ff6b6b}
 </style></head><body><div class="box">
 <h1>Envoyer une liste à la TV</h1>
+<input id="nm" placeholder="Nom de la source (facultatif) : ex. Salon, Sport…" autocomplete="off" maxlength="60">
 <p>Choisissez le fichier .m3u / .m3u8 sur cet appareil : il est transmis directement à IPTV Player, sans passer par Internet.</p>
 <label id="drop">📄 Choisir ou déposer le fichier<input id="f" type="file" accept=".m3u,.m3u8,.txt,audio/x-mpegurl,application/vnd.apple.mpegurl"></label>
 <div id="st"></div>
@@ -189,9 +205,9 @@ button{margin-top:10px;width:100%;padding:14px;border:0;border-radius:999px;back
 <script>
 const st=document.getElementById('st'),drop=document.getElementById('drop');
 async function send(file){if(!file)return;st.className='';st.textContent='Envoi de « '+file.name+' »…';
-try{const r=await fetch('/upload',{method:'POST',headers:{'x-name':encodeURIComponent(file.name)},body:file});
-const t=await r.text();if(r.ok){st.className='ok';st.textContent='✓ Liste reçue — regardez l’écran d’IPTV Player.';}
-else{st.className='err';st.textContent='⚠ '+t;}}catch(e){st.className='err';st.textContent='⚠ Envoi impossible : '+e;}}
+try{const r=await fetch('/upload',{method:'POST',headers:{'x-name':encodeURIComponent(file.name),'x-label':encodeURIComponent(document.getElementById('nm').value.trim())},body:file});
+const t=await r.text();if(r.ok){st.className='ok';st.textContent='✓ Liste reçue — sur la TV, appuyez simplement sur OK pour ajouter.';}
+else{st.className='err';st.textContent='⚠ '+t;}}catch(e){st.className='err';st.textContent='⚠ La TV ne répond plus : rouvrez « Envoyer depuis un autre appareil » sur la TV puis rescannez le QR code.';}}
 document.getElementById('f').onchange=e=>send(e.target.files[0]);
 ['dragover','dragenter'].forEach(n=>drop.addEventListener(n,e=>{e.preventDefault();drop.classList.add('over')}));
 ['dragleave','drop'].forEach(n=>drop.addEventListener(n,e=>{e.preventDefault();drop.classList.remove('over')}));
@@ -200,8 +216,8 @@ const st2=document.getElementById('st2');
 document.getElementById('go').onclick=async()=>{const v=id=>document.getElementById(id).value.trim();
 st2.className='';st2.textContent='Envoi…';
 try{const r=await fetch('/link',{method:'POST',headers:{'Content-Type':'application/json'},
-body:JSON.stringify({text:v('t'),server:v('sv'),user:v('us'),password:document.getElementById('pw').value})});
-const t=await r.text();if(r.ok){st2.className='ok';st2.textContent='✓ Envoyé — vérifiez puis validez sur la TV.';}
-else{st2.className='err';st2.textContent='⚠ '+t;}}catch(e){st2.className='err';st2.textContent='⚠ Envoi impossible : '+e;}};
+body:JSON.stringify({name:v('nm'),text:v('t'),server:v('sv'),user:v('us'),password:document.getElementById('pw').value})});
+const t=await r.text();if(r.ok){st2.className='ok';st2.textContent='✓ Envoyé — sur la TV, appuyez simplement sur OK pour ajouter.';}
+else{st2.className='err';st2.textContent='⚠ '+t;}}catch(e){st2.className='err';st2.textContent='⚠ La TV ne répond plus : rouvrez « Envoyer depuis un autre appareil » sur la TV puis rescannez le QR code.';}};
 </script></body></html>''';
 }

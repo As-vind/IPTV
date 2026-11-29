@@ -28,7 +28,14 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen> {
   late final Player _player = Player();
-  late final VideoController _ctrl = VideoController(_player);
+  late final VideoController _ctrl = VideoController(_player, configuration: _videoConfig());
+
+  /// Android : « Direct » = la puce vidéo dessine elle-même l'image à l'écran (4K/HDR fluides, très peu de
+  /// processeur). « Compatible » = chaque image est recopiée pour être traitée (permet luminosité, netteté…
+  /// mais saccade en 4K sur la plupart des TV).
+  bool get _direct => Platform.isAndroid && _s.pset['hwdec'] != false && '${_s.pset['vout'] ?? 'direct'}' == 'direct';
+  VideoControllerConfiguration _videoConfig() =>
+      _direct ? const VideoControllerConfiguration(vo: 'mediacodec_embed', hwdec: 'mediacodec') : const VideoControllerConfiguration();
   late final AppState _s = AppScope.read(context);
   final FocusNode _focus = FocusNode();
   final List<StreamSubscription> _subs = [];
@@ -242,11 +249,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     final st = _s.pset;
     final prof = _s.prof;
-    await set('hwdec', st['hwdec'] == false ? 'no' : 'auto-safe');
+    await set('hwdec', st['hwdec'] == false ? 'no' : (_direct ? 'mediacodec' : 'auto-safe'));
     await set('deinterlace', {'on': 'yes', 'off': 'no'}[st['deinterlace']] ?? 'auto');
     await set('target-colorspace-hint', st['hdr'] == 'sdr' ? 'no' : 'yes');
     if (st['hdr'] == 'sdr') await set('tone-mapping', 'auto');
-    await set('video-sync', st['refresh'] == 'auto' ? 'display-resample' : 'audio');
+    await set('video-sync', st['refresh'] == 'auto' && !_direct ? 'display-resample' : 'audio');
     final a = '${st['a_lang'] ?? 'fr'}';
     if (kLang3.containsKey(a)) await set('alang', kLang3[a]!);
     final sl = '${st['s_lang'] ?? 'off'}';
@@ -333,7 +340,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final k in ['brightness', 'contrast', 'saturation']) {
       await set(k, '${(st[k] as num? ?? 0).toInt()}');
     }
-    final sharp = (st['sharpness'] as num? ?? 0).toInt();
+    final sharp = _direct ? 0 : (st['sharpness'] as num? ?? 0).toInt(); // pas de filtre d'image en rendu direct
     await set('vf', sharp > 0 ? 'lavfi=[unsharp=5:5:${(sharp / 50).toStringAsFixed(2)}]' : '');
     final asp = '${st['aspect'] ?? 'auto'}';
     await set('keepaspect', asp == 'stretch' ? 'no' : 'yes');

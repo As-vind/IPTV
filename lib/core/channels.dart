@@ -344,6 +344,10 @@ const List<Setting> kSettings = [
   ]),
   Setting('Chaînes', 'upgrade', 'Revenir à une meilleure qualité quand la connexion est stable', 'bool', true),
   Setting('Vidéo', 'hwdec', 'Accélération matérielle', 'bool', true),
+  Setting('Vidéo', 'vout', 'Rendu vidéo (Android)', 'choice', 'direct', choices: [
+    ('direct', 'Direct — fluide en 4K (recommandé)'),
+    ('copy', "Compatible — réglages d'image actifs (luminosité, netteté)"),
+  ]),
   Setting('Vidéo', 'aspect', "Format d'image", 'choice', 'auto', choices: [
     ('auto', 'Automatique'),
     ('16:9', '16:9'),

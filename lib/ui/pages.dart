@@ -583,19 +583,13 @@ class _Welcome extends StatelessWidget {
               "Aucun contenu n'est fourni avec l'application.",
               textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 15)),
           const SizedBox(height: 22),
-          Wrap(spacing: 12, runSpacing: 12, alignment: WrapAlignment.center, children: [
-            FilledButton.icon(
-              autofocus: true,
-              onPressed: () => showSourceDialog(context),
-              icon: const Icon(Icons.add),
-              label: const Text('Lien M3U ou compte Xtream'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => showSourceDialog(context, file: true),
-              icon: const Icon(Icons.insert_drive_file_outlined),
-              label: const Text('Ouvrir un fichier M3U'),
-            ),
-          ]),
+          // un seul bouton : le formulaire propose déjà lien, fichier, Xtream, Jellyfin et l'envoi par QR code
+          FilledButton.icon(
+            autofocus: true,
+            onPressed: () => showSourceDialog(context),
+            icon: const Icon(Icons.add),
+            label: const Text('Ajouter une source'),
+          ),
         ]),
       ),
     );
