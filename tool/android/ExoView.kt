@@ -11,6 +11,7 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -148,6 +149,10 @@ class ExoPlatformView(private val ctx: Context, id: Int, messenger: BinaryMessen
         val p = ExoPlayer.Builder(ctx, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(data))
             .setLoadControl(load)
+            // son de film : pause si une autre appli prend le son, ou si le casque / l'enceinte se déconnecte
+            .setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true)
             .build()
         val params = p.trackSelectionParameters.buildUpon()
         if (!aLang.isNullOrEmpty()) params.setPreferredAudioLanguage(aLang)

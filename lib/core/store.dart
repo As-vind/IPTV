@@ -418,8 +418,10 @@ class AppState extends ChangeNotifier {
   List<Item> localRecent(String kind, int n) => recentOf(localByKind[kind] ?? const [], n);
 
   /// Charge les serveurs Jellyfin (depuis l'enregistrement, ou depuis le serveur si [force] ou rien d'enregistré).
+  int _localTok = 0;
   Future<void> loadLocal({String? only, bool force = false}) async {
     final srcs = localSources;
+    final tok = ++_localTok; // un chargement plus récent remplace celui-ci
     localLoading = true;
     notifyListeners();
     final per = <String, List<Item>>{};
@@ -456,11 +458,17 @@ class AppState extends ChangeNotifier {
         }
       }
     }
-    final all = [for (final l in per.values) ...l];
+    // même préparation que la liste IPTV (titre propre, année, recherche) + filtre du profil enfant
+    final raw = [for (final l in per.values) ...l];
+    final prep = raw.isEmpty
+        ? null
+        : await compute(prepareLibrary, (raw, profile?['kids'] == true, <String>{}, false));
+    if (tok != _localTok) return;
+    final all = prep?.items ?? const <Item>[];
     localItems = all;
     localByKind = {
-      'movie': [for (final i in all) if (i.kind == 'movie') i],
-      'series': [for (final i in all) if (i.kind == 'series') i],
+      'movie': prep?.byKind['movie'] ?? [],
+      'series': prep?.byKind['series'] ?? [],
     };
     for (final it in all) {
       byUrl[it.url] = it;
@@ -694,6 +702,7 @@ class AppState extends ChangeNotifier {
   /// Reconstruit la bibliothèque affichée (profil enfant, doublons, catégories masquées) sans bloquer l'écran :
   /// la liste enregistrée est relue et préparée dans un isolat.
   Future<void> _rebuild({bool hideFirst = false}) async {
+    if (localSources.isNotEmpty) unawaited(loadLocal()); // filtre du profil enfant aussi sur Jellyfin
     final sid = '${currentSource?['id'] ?? ''}';
     final tok = ++_rebuildTok;
     if (sid.isEmpty || _raw.isEmpty || !File(_cachePath(sid)).existsSync()) {

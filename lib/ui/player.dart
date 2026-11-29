@@ -45,6 +45,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   ExoCtl? _exo;
   bool _exoOff = false; // ExoPlayer ne lit pas ce contenu : repli sur mpv
   bool _exoEnded = false;
+  int _exoNetTries = 0;
   bool get _useExo {
     if (!Platform.isAndroid || _exoOff) return false;
     final e = '${_s.pset['engine2'] ?? 'exo'}';
@@ -124,6 +125,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ..onError = (e) {
           if (_live) {
             _hadError = true; // la surveillance relance ou change de flux
+          } else if (e.contains('ERROR_CODE_IO') && _exoNetTries < 3) {
+            // simple coupure réseau : on reprend au même endroit dans ExoPlayer
+            _exoNetTries++;
+            _s.log('ExoPlayer : coupure réseau, reprise (essai $_exoNetTries/3)');
+            _resumeAt = _pos;
+            Future.delayed(Duration(seconds: 2 * _exoNetTries), () {
+              if (mounted && _exo != null) unawaited(_openUrl());
+            });
           } else {
             _exoFallback(e);
           }
@@ -274,6 +283,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _pos = Duration.zero;
       _dur = Duration.zero;
       _endedHandled = false;
+      _exoOff = false; // un nouveau titre retente ExoPlayer, même si le précédent était illisible
+      _exoNetTries = 0;
     });
     final it = _cur;
     _s.noteLive(it);
