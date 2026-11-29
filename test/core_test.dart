@@ -46,6 +46,8 @@ void main() {
     expect(f!['type'], 'xtream');
     final u = LanImport.parseLink({'text': 'https://exemple.fr/liste.m3u'});
     expect(u, {'type': 'url', 'url': 'https://exemple.fr/liste.m3u'});
+    final j = LanImport.parseLink({'name': 'Salon', 'jf_server': 'http://192.168.1.20:8096', 'jf_user': 'moi', 'jf_password': ''});
+    expect(j, {'type': 'jellyfin', 'server': 'http://192.168.1.20:8096', 'user': 'moi', 'password': '', 'name': 'Salon'});
   });
 
   test('M3U : pays, types, options et séries', () {

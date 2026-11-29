@@ -67,6 +67,11 @@ class LanImport {
   }
 
   static Map<String, String>? _parseLink(Map<String, dynamic> b) {
+    // serveur Jellyfin (adresse + utilisateur + mot de passe facultatif)
+    final jf = '${b['jf_server'] ?? ''}'.trim();
+    if (jf.isNotEmpty && '${b['jf_user'] ?? ''}'.trim().isNotEmpty) {
+      return {'type': 'jellyfin', 'server': jf, 'user': '${b['jf_user']}'.trim(), 'password': '${b['jf_password'] ?? ''}'};
+    }
     final server = '${b['server'] ?? ''}'.trim(), user = '${b['user'] ?? ''}'.trim(), pwd = '${b['password'] ?? ''}'.trim();
     if (server.isNotEmpty && user.isNotEmpty && pwd.isNotEmpty) {
       return {'type': 'xtream', 'server': server, 'user': user, 'password': pwd};
@@ -195,6 +200,11 @@ button{margin-top:10px;width:100%;padding:14px;border:0;border-radius:999px;back
 <h2>…ou coller un lien</h2>
 <p>Lien M3U, ou lien Xtream (…/get.php?username=…&amp;password=…). Il arrive directement dans le formulaire de la TV.</p>
 <textarea id="t" rows="3" placeholder="http://…"></textarea>
+<details id="jfbox"><summary>Serveur Jellyfin (films et séries personnels)</summary>
+<input id="jsv" placeholder="Adresse : http://192.168.1.20:8096" autocomplete="off" inputmode="url">
+<input id="jus" placeholder="Utilisateur Jellyfin" autocomplete="off">
+<input id="jpw" placeholder="Mot de passe (vide si aucun)" type="password" autocomplete="off">
+</details>
 <details><summary>Compte Xtream en 3 champs</summary>
 <input id="sv" placeholder="Serveur : http://serveur:8080" autocomplete="off">
 <input id="us" placeholder="Identifiant" autocomplete="off">
@@ -204,6 +214,7 @@ button{margin-top:10px;width:100%;padding:14px;border:0;border-radius:999px;back
 <div id="st2"></div></div>
 <script>
 const st=document.getElementById('st'),drop=document.getElementById('drop');
+if(location.search.indexOf('jf=1')>=0){document.getElementById('jfbox').open=true;document.getElementById('jsv').focus();}
 async function send(file){if(!file)return;st.className='';st.textContent='Envoi de « '+file.name+' »…';
 try{const r=await fetch('/upload',{method:'POST',headers:{'x-name':encodeURIComponent(file.name),'x-label':encodeURIComponent(document.getElementById('nm').value.trim())},body:file});
 const t=await r.text();if(r.ok){st.className='ok';st.textContent='✓ Liste reçue — sur la TV, appuyez simplement sur OK pour ajouter.';}
@@ -216,7 +227,7 @@ const st2=document.getElementById('st2');
 document.getElementById('go').onclick=async()=>{const v=id=>document.getElementById(id).value.trim();
 st2.className='';st2.textContent='Envoi…';
 try{const r=await fetch('/link',{method:'POST',headers:{'Content-Type':'application/json'},
-body:JSON.stringify({name:v('nm'),text:v('t'),server:v('sv'),user:v('us'),password:document.getElementById('pw').value})});
+body:JSON.stringify({name:v('nm'),jf_server:v('jsv'),jf_user:v('jus'),jf_password:document.getElementById('jpw').value,text:v('t'),server:v('sv'),user:v('us'),password:document.getElementById('pw').value})});
 const t=await r.text();if(r.ok){st2.className='ok';st2.textContent='✓ Envoyé — sur la TV, appuyez simplement sur OK pour ajouter.';}
 else{st2.className='err';st2.textContent='⚠ '+t;}}catch(e){st2.className='err';st2.textContent='⚠ La TV ne répond plus : rouvrez « Envoyer depuis un autre appareil » sur la TV puis rescannez le QR code.';}};
 </script></body></html>''';

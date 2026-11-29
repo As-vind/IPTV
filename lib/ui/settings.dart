@@ -163,7 +163,9 @@ class _SourceDialogState extends State<_SourceDialog> {
       final a = await _lan!.start();
       if (!mounted) return;
       // Panneau dédié (adresse + QR code) : rien n'est coupé en bas de l'écran, même sur une TV.
-      final got = await showDialog<Object>(context: context, builder: (_) => LanReceiveDialog(lan: _lan!, address: a));
+      // depuis le formulaire Jellyfin, la page du téléphone s'ouvre directement sur les champs Jellyfin
+      final shown = _mode == _Mode.jellyfin ? '$a/?jf=1' : a;
+      final got = await showDialog<Object>(context: context, builder: (_) => LanReceiveDialog(lan: _lan!, address: shown));
       await _lan?.stop();
       _lan = null;
       if (!mounted) return;
@@ -176,7 +178,12 @@ class _SourceDialogState extends State<_SourceDialog> {
         setState(() {
           _err = null;
           if ((got['name'] ?? '').isNotEmpty) _name.text = got['name']!;
-          if (got['type'] == 'xtream') {
+          if (got['type'] == 'jellyfin') {
+            _mode = _Mode.jellyfin;
+            _server.text = got['server'] ?? '';
+            _user.text = got['user'] ?? '';
+            _pass.text = got['password'] ?? '';
+          } else if (got['type'] == 'xtream') {
             _mode = _Mode.xtream;
             _server.text = got['server'] ?? '';
             _user.text = got['user'] ?? '';
@@ -401,6 +408,8 @@ class _SourceDialogState extends State<_SourceDialog> {
               const SizedBox(height: 6),
               Text('Vos films et séries personnels (disque, NAS…) servis par Jellyfin sur votre réseau. '
                   'Lecture directe du fichier d\'origine, sans conversion.', style: TextStyle(color: kMuted, fontSize: 12.5)),
+              const SizedBox(height: 10),
+              _phoneButton(),
             ] else ...[
               TvTextField(controller: _server, keyboardType: TextInputType.url, label: 'Serveur', hint: 'http://serveur.exemple.com:8080'),
               const SizedBox(height: 10),

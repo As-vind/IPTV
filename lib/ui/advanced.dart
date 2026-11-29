@@ -75,7 +75,7 @@ class AdvancedSettings extends StatelessWidget {
               Expanded(flex: 5, child: Text(st.label)),
               Expanded(
                 flex: 6,
-                child: Slider(
+                child: TvSlider(
                   min: st.lo.toDouble(),
                   max: st.hi.toDouble(),
                   divisions: st.type == 'float' ? ((st.hi - st.lo) * 2).toInt() : ((st.hi - st.lo).toInt() > 200 ? 100 : (st.hi - st.lo).toInt()),

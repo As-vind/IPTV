@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/imgcache.dart';
 
@@ -705,5 +706,64 @@ class _OptChipState extends State<OptChip> {
     );
     if (widget.tooltip != null) chip = Tooltip(message: widget.tooltip!, child: chip);
     return Semantics(selected: sel, button: true, child: chip);
+  }
+}
+
+/// Barre de réglage pour la télécommande : ← → changent la valeur, ↑ ↓ passent au réglage voisin
+/// (le Slider standard prend les quatre flèches : impossible d'en sortir à la télécommande).
+class TvSlider extends StatefulWidget {
+  final double min, max, value;
+  final int? divisions;
+  final String? label;
+  final ValueChanged<double> onChanged;
+  const TvSlider({super.key, required this.min, required this.max, required this.value, required this.onChanged, this.divisions, this.label});
+  @override
+  State<TvSlider> createState() => _TvSliderState();
+}
+
+class _TvSliderState extends State<TvSlider> {
+  bool _focus = false;
+
+  KeyEventResult _key(FocusNode n, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight) {
+      final d = widget.divisions;
+      final step = (widget.max - widget.min) / (d != null && d > 0 ? d : 20);
+      final v = (widget.value + (k == LogicalKeyboardKey.arrowRight ? step : -step)).clamp(widget.min, widget.max);
+      widget.onChanged(v.toDouble());
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) {
+      n.focusInDirection(k == LogicalKeyboardKey.arrowUp ? TraversalDirection.up : TraversalDirection.down);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      onFocusChange: (f) => setState(() => _focus = f),
+      onKeyEvent: _key,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          color: _focus ? kHi : Colors.transparent,
+          border: Border.all(color: _focus ? kFocus : Colors.transparent, width: 2.5),
+        ),
+        child: ExcludeFocus(
+          child: Slider(
+            min: widget.min,
+            max: widget.max,
+            divisions: widget.divisions,
+            value: widget.value.clamp(widget.min, widget.max),
+            label: widget.label,
+            onChanged: widget.onChanged,
+          ),
+        ),
+      ),
+    );
   }
 }

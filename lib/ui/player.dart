@@ -716,7 +716,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           return Row(children: [
             SizedBox(width: 110, child: Text(st.label)),
             Expanded(
-              child: Slider(
+              child: TvSlider(
                 min: st.lo.toDouble(), max: st.hi.toDouble(), divisions: (st.hi - st.lo).toInt() ~/ 5,
                 value: ((_s.pset[k] as num?) ?? 0).toDouble().clamp(st.lo.toDouble(), st.hi.toDouble()),
                 label: '${_s.pset[k]}',
