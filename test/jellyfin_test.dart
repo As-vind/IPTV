@@ -88,6 +88,11 @@ void main() {
     expect(t, startsWith('http://192.168.1.20:8096/Videos/abc123/master.m3u8?MediaSourceId=abc123&api_key=tok'));
     expect(t, contains('VideoCodec=h264'));
     expect(jellyfinIsDirect(t), false);
+    // son seul illisible : image gardée telle quelle (4K / HDR), son converti
+    final k = jellyfinTranscodeUrl(d, keepVideo: true);
+    expect(k, contains('AllowVideoStreamCopy=true'));
+    expect(k, contains('VideoCodec=hevc'));
+    expect(k, contains('AudioCodec=aac'));
   });
 
   test('rangées : un nombre entier de cases remplit la largeur', () {

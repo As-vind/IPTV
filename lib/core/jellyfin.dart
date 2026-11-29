@@ -163,12 +163,14 @@ class JellyfinClient {
 bool jellyfinIsDirect(String u) => u.contains('/Videos/') && u.contains('static=true') && u.contains('api_key=');
 
 /// Repli Jellyfin quand l'appareil ne sait pas lire le fichier tel quel : le serveur le convertit à la volée (HLS H.264/AAC).
-String jellyfinTranscodeUrl(String u) {
+/// [keepVideo] : seul le son pose problème → l'image est gardée telle quelle (4K / HDR intacts), seul le son est converti.
+String jellyfinTranscodeUrl(String u, {bool keepVideo = false}) {
   final m = RegExp(r'/Videos/([^/]+)/stream\?').firstMatch(u);
   final key = RegExp(r'api_key=([^&]+)').firstMatch(u)?.group(1) ?? '';
   if (m == null) return u;
   final id = m.group(1)!;
   return '${u.substring(0, m.start)}/Videos/$id/master.m3u8?MediaSourceId=$id&api_key=$key'
-      '&VideoCodec=h264&AudioCodec=aac,mp3&VideoBitrate=20000000&AudioBitrate=320000'
+      '${keepVideo ? '&VideoCodec=hevc,h264,av1,vp9&AllowVideoStreamCopy=true&VideoBitrate=200000000' : '&VideoCodec=h264&VideoBitrate=20000000'}'
+      '&AudioCodec=aac,ac3,eac3,mp3&AudioBitrate=640000'
       '&TranscodingMaxAudioChannels=6&SegmentContainer=ts&BreakOnNonKeyFrames=true&DeviceId=asvind-tv';
 }

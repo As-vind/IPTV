@@ -80,10 +80,10 @@ class ExoCtl extends ChangeNotifier {
   }
 
   Future<void> open(String url,
-          {Map<String, String> headers = const {}, Duration start = Duration.zero, String? aLang, String? sLang, int bufferSec = 50}) =>
+          {Map<String, String> headers = const {}, Duration start = Duration.zero, String? aLang, String? sLang, int bufferSec = 50, int maxMb = 160}) =>
       _call('open', {
         'url': url, 'headers': headers, 'start': start.inMilliseconds,
-        'aLang': aLang, 'sLang': sLang, 'bufferSec': bufferSec,
+        'aLang': aLang, 'sLang': sLang, 'bufferSec': bufferSec, 'maxMb': maxMb,
       });
   Future<void> play() => _call('play');
   Future<void> pause() => _call('pause');

@@ -124,6 +124,8 @@ class ExoPlatformView(private val ctx: Context, id: Int, messenger: BinaryMessen
         val aLang = call.argument<String>("aLang")
         val sLang = call.argument<String>("sLang")
         val bufSec = (call.argument<Number>("bufferSec") ?: 50).toInt().coerceIn(15, 600)
+        // plafond en mémoire : en 4K à fort débit, quelques dizaines de secondes pèsent déjà des centaines de Mo
+        val maxMb = (call.argument<Number>("maxMb") ?: 160).toInt().coerceIn(48, 512)
         handler.removeCallbacks(tick)
         player?.release()
         unsupportedSent = false
@@ -139,7 +141,8 @@ class ExoPlatformView(private val ctx: Context, id: Int, messenger: BinaryMessen
         val renderers = DefaultRenderersFactory(ctx).setEnableDecoderFallback(true)
         val load = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15000, bufSec * 1000, 2000, 4000)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setTargetBufferBytes(maxMb * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(30000, true)
             .build()
         val p = ExoPlayer.Builder(ctx, renderers)

@@ -72,6 +72,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// Contenu illisible par ExoPlayer sur cet appareil : on continue avec mpv, au même endroit.
   void _exoFallback(String why) {
     if (!mounted || _exo == null) return;
+    // Jellyfin : le serveur convertit ce que la TV ne sait pas lire, et on reste sur ExoPlayer
+    final v = _variants[_vidx];
+    if (jellyfinIsDirect(v.url) && _jfAltFor != v.url) {
+      final audioOnly = why.contains('son');
+      _s.log('Jellyfin : $why — conversion ${audioOnly ? 'du son' : 'complète'} par le serveur (ExoPlayer)');
+      _jfAltFor = v.url;
+      _jfAlt = jellyfinTranscodeUrl(v.url, keepVideo: audioOnly);
+      _resumeAt = _pos;
+      unawaited(_openUrl());
+      return;
+    }
     _s.log('ExoPlayer : $why — lecture reprise avec mpv');
     _exoOff = true;
     _resumeAt = _pos;
@@ -134,7 +145,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         start: ra != null && ra.inSeconds > 2 ? ra : Duration.zero,
         aLang: a,
         sLang: sl == 'off' ? null : (sl == 'auto' ? a : sl),
-        bufferSec: mins > 0 ? mins * 60 : (_live ? _s.prof.liveCache.clamp(15, 120).toInt() : 90));
+        bufferSec: mins > 0 ? mins * 60 : (_live ? _s.prof.liveCache.clamp(15, 120).toInt() : 120),
+        maxMb: (_s.hwTier == 'low' || _s.sys.lowRam || (_s.sys.totalMb > 0 && _s.sys.totalMb < 2600)) ? 96 : 200);
     final asp = '${st['aspect'] ?? 'auto'}';
     if (asp == 'fill' || asp == 'stretch') unawaited(c.resize(asp));
   }
