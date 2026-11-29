@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:video_player/video_player.dart' as vp;
 
 import '../core/channels.dart';
 import '../core/jellyfin.dart';
@@ -37,6 +38,99 @@ class _PlayerScreenState extends State<PlayerScreen> {
   VideoControllerConfiguration _videoConfig() =>
       _direct ? const VideoControllerConfiguration(vo: 'mediacodec_embed', hwdec: 'mediacodec') : const VideoControllerConfiguration();
   late final AppState _s = AppScope.read(context);
+
+  // ---------------------------------------------------------------- ExoPlayer (Android, films et séries)
+  // mpv recopie chaque image décodée avant de l'afficher : en 4K / HDR, les puces des TV ne suivent pas
+  // (images figées). ExoPlayer, le lecteur natif d'Android, envoie l'image de la puce vidéo directement à l'écran.
+  vp.VideoPlayerController? _exo;
+  bool _exoOff = false; // ExoPlayer a échoué sur ce contenu : repli sur mpv
+  bool get _useExo => Platform.isAndroid && !_live && !_exoOff && '${_s.pset['engine'] ?? 'exo'}' == 'exo';
+
+  void _exoTick() {
+    final c = _exo;
+    if (c == null || !mounted) return;
+    final v = c.value;
+    if (v.hasError) {
+      final e = v.errorDescription ?? 'erreur de lecture';
+      _s.log('ExoPlayer : $e — lecture reprise avec mpv');
+      _exoOff = true;
+      _resumeAt = _pos;
+      unawaited(_openUrl());
+      return;
+    }
+    if (_error.isNotEmpty && v.position > _errAt + const Duration(milliseconds: 800)) _error = '';
+    setState(() {
+      _pos = v.position;
+      _dur = v.duration;
+      _playing = v.isPlaying;
+      _buffering = v.isBuffering || !v.isInitialized;
+      _buf = v.buffered.isEmpty ? Duration.zero : v.buffered.last.end;
+    });
+    if (v.isCompleted) _onEnded();
+  }
+
+  Future<void> _closeExo() async {
+    final c = _exo;
+    _exo = null;
+    if (c == null) return;
+    c.removeListener(_exoTick);
+    await c.dispose();
+  }
+
+  Future<void> _seek(Duration d) async {
+    if (_exo != null) {
+      await _exo!.seekTo(d);
+    } else {
+      await _player.seek(d);
+    }
+  }
+
+  void _playPause() {
+    final c = _exo;
+    if (c != null) {
+      c.value.isPlaying ? c.pause() : c.play();
+    } else {
+      _player.playOrPause();
+    }
+  }
+
+  /// Ouvre le lien dans ExoPlayer ; renvoie faux si ce n'est pas possible (→ mpv).
+  Future<bool> _openExo(String url, Map<String, String> headers, String? local) async {
+    final c = local != null
+        ? vp.VideoPlayerController.file(File(local), viewType: vp.VideoViewType.platformView)
+        : vp.VideoPlayerController.networkUrl(Uri.parse(url), httpHeaders: headers, viewType: vp.VideoViewType.platformView);
+    _exo = c;
+    try {
+      await c.initialize().timeout(const Duration(seconds: 45));
+    } catch (e) {
+      _s.log('ExoPlayer : ouverture impossible ($e) — lecture avec mpv');
+      if (_exo == c) _exo = null;
+      unawaited(c.dispose());
+      _exoOff = true;
+      return false;
+    }
+    if (_exo != c || !mounted) {
+      unawaited(c.dispose());
+      return true;
+    }
+    c.addListener(_exoTick);
+    // piste audio dans la langue choisie (Paramètres → Langue audio)
+    try {
+      final want = kLang3['${_s.pset['a_lang'] ?? 'fr'}'] ?? 'fre';
+      final tracks = await c.getAudioTracks();
+      final pick = tracks.where((t) {
+        final l = (t.language ?? '').toLowerCase();
+        return l.isNotEmpty && (want.startsWith(l) || l.startsWith(want.substring(0, 2)) || (want == 'fre' && l == 'fra'));
+      });
+      if (pick.isNotEmpty && !pick.first.isSelected) await c.selectAudioTrack(pick.first.id);
+    } catch (_) {}
+    final ra = _resumeAt;
+    _resumeAt = null;
+    if (ra != null && ra.inSeconds > 2) await c.seekTo(ra);
+    await c.play();
+    return true;
+  }
+
   final FocusNode _focus = FocusNode();
   final List<StreamSubscription> _subs = [];
   late int _index = widget.index;
@@ -82,17 +176,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _subs.addAll([
       _player.stream.position.listen((p) {
+        if (_exo != null) return;
         // la vidéo avance : un message d'erreur éventuel n'était qu'un avertissement
         if (_error.isNotEmpty && p > _errAt + const Duration(milliseconds: 800)) _error = '';
         setState(() => _pos = p);
       }),
-      _player.stream.duration.listen((d) => setState(() => _dur = d)),
-      _player.stream.buffer.listen((b) => _buf = b),
-      _player.stream.playing.listen((p) => setState(() => _playing = p)),
-      _player.stream.buffering.listen((b) => setState(() => _buffering = b)),
-      _player.stream.error.listen(_onError),
+      _player.stream.duration.listen((d) => _exo == null ? setState(() => _dur = d) : null),
+      _player.stream.buffer.listen((b) => _exo == null ? _buf = b : null),
+      _player.stream.playing.listen((p) => _exo == null ? setState(() => _playing = p) : null),
+      _player.stream.buffering.listen((b) => _exo == null ? setState(() => _buffering = b) : null),
+      _player.stream.error.listen((e) => _exo == null ? _onError(e) : null),
       _player.stream.completed.listen((c) {
-        if (c) _onEnded();
+        if (c && _exo == null) _onEnded();
       }),
     ]);
     _saveT = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
@@ -173,8 +268,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (resume && !_live && pr != null && pr['done'] != true && ((pr['pos'] as num?) ?? 0) > 30000) {
       final target = Duration(milliseconds: (pr['pos'] as num).toInt());
       try {
-        await _player.stream.duration.firstWhere((d) => d > Duration.zero).timeout(const Duration(seconds: 25));
-        await _player.seek(target);
+        if (_exo == null) await _player.stream.duration.firstWhere((d) => d > Duration.zero).timeout(const Duration(seconds: 25));
+        await _seek(target);
       } catch (_) {}
     }
     if (_live) {
@@ -232,8 +327,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _posPrev = Duration.zero;
     final local = _live ? null : _s.downloads.localFile(it.url);
     _localFile = local != null;
-    await _applyProps(local != null, jellyfin: local == null && (jellyfinIsDirect(v.url) || useAlt));
     final probe = PlayItem(name: it.name, url: v.url, kind: it.kind, opts: v.opts);
+    await _closeExo();
+    if (_useExo) {
+      await _player.stop();
+      if (await _openExo(playUrl, _headers(probe), local)) {
+        if (mounted) setState(() {});
+        return;
+      }
+    }
+    await _applyProps(local != null, jellyfin: local == null && (jellyfinIsDirect(v.url) || useAlt));
     await _player.open(local != null ? Media(local) : Media(playUrl, httpHeaders: _headers(probe)), play: true);
     if (mounted) setState(() {});
   }
@@ -452,6 +555,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // ---------------------------------------------------------------- diagnostic
   Future<void> _pollDiag() async {
+    if (_exo != null) {
+      final v = _exo!.value;
+      _mpv = {
+        'video-params/w': '${v.size.width.toInt()}', 'video-params/h': '${v.size.height.toInt()}',
+        'hwdec-current': 'ExoPlayer', 'demuxer-cache-duration': '${(_buf - _pos).inMilliseconds / 1000}',
+      };
+      return;
+    }
     final p = _player.platform as dynamic;
     final out = <String, String>{};
     for (final k in [
@@ -732,7 +843,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _seekAt = now;
     // le vrai saut est envoyé quand les appuis s'arrêtent (pas de rafale de requêtes au serveur)
     _seekT?.cancel();
-    _seekT = Timer(const Duration(milliseconds: 350), () => _player.seek(_seekTo!));
+    _seekT = Timer(const Duration(milliseconds: 350), () => _seek(_seekTo!));
     final a = _osdSum.abs();
     final amount = a >= 60 ? '${a ~/ 60} min${a % 60 > 0 ? ' ${a % 60} s' : ''}' : '$a s';
     setState(() => _osd = '${_osdSum < 0 ? '⏪  −' : '⏩  +'}$amount   →   ${fmtMs(t.inMilliseconds)}');
@@ -744,7 +855,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _togglePause() {
-    _player.playOrPause();
+    _playPause();
     setState(() => _osd = _playing ? '❚❚  Pause' : '▶  Lecture');
     _osdT?.cancel();
     _osdT = Timer(const Duration(milliseconds: 1200), () {
@@ -828,7 +939,50 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return KeyEventResult.ignored;
   }
 
+  Future<void> _pickTrackExo(bool audio) async {
+    final c = _exo!;
+    if (!audio) {
+      toast(context, 'Sous-titres intégrés : choisissez le lecteur « mpv » dans Paramètres → Vidéo → Lecteur des films et séries.');
+      return;
+    }
+    List<vp.VideoAudioTrack> list = const [];
+    try {
+      list = await c.getAudioTracks();
+    } catch (_) {}
+    if (!mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: kPanel,
+      builder: (bc) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('Langue audio', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          ),
+          if (list.isEmpty) const ListTile(title: Text('Une seule piste audio')),
+          for (final t in list)
+            ListTile(
+              autofocus: t.isSelected,
+              selected: t.isSelected,
+              selectedColor: kAccent,
+              title: Text(_exoTrackName(t)),
+              onTap: () {
+                c.selectAudioTrack(t.id);
+                Navigator.pop(bc);
+              },
+            ),
+        ]),
+      ),
+    );
+  }
+
+  String _exoTrackName(vp.VideoAudioTrack t) {
+    final n = [t.label ?? '', t.language ?? ''].where((e) => e.isNotEmpty).join(' · ');
+    return n.isEmpty ? 'Piste ${t.id}' : n;
+  }
+
   Future<void> _pickTrack(bool audio) async {
+    if (_exo != null) return _pickTrackExo(audio);
     final tracks = _player.state.tracks;
     final cur = _player.state.track;
     final list = audio ? tracks.audio : tracks.subtitle;
@@ -880,6 +1034,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final s in _subs) {
       s.cancel();
     }
+    unawaited(_closeExo());
     _player.dispose();
     _focus.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -949,7 +1104,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
             _seekRel(d.localPosition.dx < w / 2 ? -10 : 10);
           },
           child: Stack(fit: StackFit.expand, children: [
-            Video(controller: _ctrl, controls: NoVideoControls, fill: Colors.black),
+            if (_exo != null && _exo!.value.isInitialized)
+              Center(
+                child: AspectRatio(
+                  aspectRatio: _exo!.value.aspectRatio <= 0 ? 16 / 9 : _exo!.value.aspectRatio,
+                  child: vp.VideoPlayer(_exo!),
+                ),
+              )
+            else if (_exo == null)
+              Video(controller: _ctrl, controls: NoVideoControls, fill: Colors.black),
             if (_buffering && _error.isEmpty) const Center(child: CircularProgressIndicator(color: kAccent)),
             if (_osd.isNotEmpty)
               Align(
@@ -1053,7 +1216,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   value: clampD(_dragValue ?? posMs.toDouble(), 0, durMs.toDouble()),
                                   onChanged: (v) => setState(() => _dragValue = v),
                                   onChangeEnd: (v) {
-                                    _player.seek(Duration(milliseconds: v.toInt()));
+                                    _seek(Duration(milliseconds: v.toInt()));
                                     setState(() => _dragValue = null);
                                     _poke();
                                   },

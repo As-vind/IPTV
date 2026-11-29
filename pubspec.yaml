@@ -18,6 +18,8 @@ dependencies:
   media_kit: ^1.1.11
   media_kit_video: ^1.2.5
   media_kit_libs_video: ^1.0.5
+  # Android : lecture des films / séries par ExoPlayer (puce vidéo, rendu natif → 4K/HDR fluides)
+  video_player: ^2.12.0
 
 dev_dependencies:
   flutter_test:
