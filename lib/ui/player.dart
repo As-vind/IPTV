@@ -1099,28 +1099,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.dispose();
   }
 
-  /// Bouton de saut (−10 min … +10 min), bien visible à la télécommande.
-  Widget _jump(int secs) {
-    final a = secs.abs();
-    final label = '${secs < 0 ? '−' : '+'}${a >= 60 ? '${a ~/ 60} min' : '$a s'}';
-    return OutlinedButton(
-      onPressed: () => _seekRel(secs),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: Colors.white,
-        backgroundColor: Colors.black.withValues(alpha: .45),
-        side: const BorderSide(color: Colors.white38),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        minimumSize: const Size(64, 36),
-      ).copyWith(
-        backgroundColor: WidgetStateProperty.resolveWith(
-            (st) => st.contains(WidgetState.focused) ? kAccent : Colors.black.withValues(alpha: .45)),
-        side: WidgetStateBorderSide.resolveWith((st) =>
-            st.contains(WidgetState.focused) ? const BorderSide(color: Colors.white, width: 3) : const BorderSide(color: Colors.white38)),
-      ),
-      child: Text(label, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-    );
-  }
-
   Widget _btn(IconData icon, VoidCallback? onTap, {double size = 30, String? tip}) => IconButton(
         tooltip: tip,
         iconSize: size,
@@ -1242,14 +1220,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         if (!_live) _btn(Icons.forward_10, () => _seekRel(10), size: 34, tip: 'Avancer de 10 s'),
                         _btn(Icons.skip_next, _index < widget.items.length - 1 ? _next : null, size: 34, tip: 'Suivant'),
                       ]),
-                      // sauts précis : −10 min, −1 min, −30 s, −5 s | +5 s, +30 s, +1 min, +10 min
-                      if (!_live && durMs > 0)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 14),
-                          child: Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
-                            for (final d in const [-600, -60, -30, -5, 5, 30, 60, 600]) _jump(d),
-                          ]),
-                        ),
                       const Spacer(),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
