@@ -1,0 +1,10 @@
+# Icônes des versions de bureau (utilisé seulement par les compilations Windows / Mac)
+flutter_launcher_icons:
+  image_path: "assets/icon.png"
+  windows:
+    generate: true
+    image_path: "assets/icon.png"
+    icon_size: 256
+  macos:
+    generate: true
+    image_path: "assets/icon.png"

@@ -202,3 +202,39 @@ for gname in ("android/app/build.gradle.kts", "android/app/build.gradle"):
         g += "\ndependencies {\n" + deps + "\n}\n"
         open(gp, "w", encoding="utf-8").write(g)
     break
+
+# ---------------- Windows (version de bureau Flutter) : nom de l'application et de la fenêtre
+wcm = os.path.join(ROOT, "windows/CMakeLists.txt")
+if os.path.exists(wcm):
+    t = open(wcm, encoding="utf-8").read()
+    t = t.replace('set(BINARY_NAME "iptv_player")', 'set(BINARY_NAME "IPTV-Player")')
+    open(wcm, "w", encoding="utf-8").write(t)
+    mc = os.path.join(ROOT, "windows/runner/main.cpp")
+    if os.path.exists(mc):
+        t = open(mc, encoding="utf-8").read()
+        t = t.replace('L"iptv_player"', 'L"IPTV Player"').replace("Win32Window::Size size(1280, 720);", "Win32Window::Size size(1600, 900);")
+        open(mc, "w", encoding="utf-8").write(t)
+    rc = os.path.join(ROOT, "windows/runner/Runner.rc")
+    if os.path.exists(rc):
+        t = open(rc, encoding="utf-8").read()
+        t = t.replace('"iptv_player"', '"IPTV Player"').replace('"iptv_player.exe"', '"IPTV-Player.exe"')
+        open(rc, "w", encoding="utf-8").write(t)
+
+# ---------------- Mac (version de bureau Flutter) : nom, accès réseau (listes, Jellyfin, envoi par QR) et fichiers
+mac = os.path.join(ROOT, "macos/Runner")
+if os.path.isdir(mac):
+    ai = os.path.join(mac, "Configs/AppInfo.xcconfig")
+    if os.path.exists(ai):
+        t = open(ai, encoding="utf-8").read()
+        t = re.sub(r"PRODUCT_NAME = .*", "PRODUCT_NAME = IPTV Player", t)
+        open(ai, "w", encoding="utf-8").write(t)
+    keys = ["com.apple.security.network.client", "com.apple.security.network.server",
+            "com.apple.security.files.user-selected.read-write", "com.apple.security.files.downloads.read-write"]
+    for ent in ("DebugProfile.entitlements", "Release.entitlements"):
+        ep = os.path.join(mac, ent)
+        if not os.path.exists(ep):
+            continue
+        t = open(ep, encoding="utf-8").read()
+        add = "".join(f"\t<key>{k}</key>\n\t<true/>\n" for k in keys if k not in t)
+        t = t.replace("</dict>", add + "</dict>", 1)
+        open(ep, "w", encoding="utf-8").write(t)

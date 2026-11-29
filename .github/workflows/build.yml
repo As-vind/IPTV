@@ -252,9 +252,77 @@ jobs:
           name: windows
           path: dist/*.zip
 
+  desktop-windows:
+    name: Windows (application, même code qu'Android)
+    needs: verification
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Préparer les plateformes
+        env:
+          PLATFORMS: android,ios,windows
+        run: bash tool/setup_platforms.sh
+      - name: Compiler
+        run: |
+          set +e
+          flutter build windows --release --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${APP_VERSION}.${{ github.run_number }} --build-number=${{ github.run_number }} > build.txt 2>&1
+          code=$?
+          tail -80 build.txt
+          grep -E "error|Error" build.txt | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+          exit $code
+      - name: Paquet
+        run: |
+          D="IPTV Player ${APP_VERSION}.${{ github.run_number }}"
+          mkdir -p "pkg/$D" dist
+          cp -r build/windows/x64/runner/Release/. "pkg/$D/"
+          cd pkg && 7z a -tzip "../dist/IPTV-Player-${APP_VERSION}.${{ github.run_number }}-Windows-App.zip" "$D" > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: dist/*.zip
+
+  desktop-macos:
+    name: Mac (application, même code qu'Android)
+    needs: verification
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Préparer les plateformes
+        env:
+          PLATFORMS: android,ios,macos
+        run: bash tool/setup_platforms.sh
+      - name: Compiler
+        run: |
+          set +e
+          flutter build macos --release --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${APP_VERSION}.${{ github.run_number }} --build-number=${{ github.run_number }} > build.txt 2>&1
+          code=$?
+          tail -80 build.txt
+          grep -E "error:|Error:|Failed" -A2 build.txt | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+          exit $code
+      - name: Paquet
+        run: |
+          mkdir -p dist
+          APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+          ditto -c -k --keepParent "$APP" "dist/IPTV-Player-${APP_VERSION}.${{ github.run_number }}-Mac.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos
+          path: dist/*.zip
+
   publication:
     name: Publication
-    needs: [android, ios, android-store, ios-store, windows]
+    needs: [android, ios, android-store, ios-store, windows, desktop-windows, desktop-macos]
     if: always() && needs.android.result == 'success'
     runs-on: ubuntu-latest
     steps:
@@ -271,7 +339,11 @@ jobs:
 
             - **Android / Android TV** : téléchargez le fichier `.apk` et ouvrez-le sur l'appareil
               (autorisez l'installation d'applications inconnues si demandé).
-            - **Windows** : téléchargez le `.zip`, décompressez-le puis double-cliquez sur `Installer.bat`.
+            - **Windows (nouvelle application, même code que la version Android)** : téléchargez `…-Windows-App.zip`,
+              décompressez-le puis lancez `IPTV-Player.exe` (en test).
+            - **Windows (ancienne version)** : téléchargez `…-Windows.zip`, décompressez-le puis double-cliquez sur `Installer.bat`.
+            - **Mac** : téléchargez `…-Mac.zip`, décompressez-le, glissez « IPTV Player » dans Applications puis,
+              la première fois, clic droit → Ouvrir (application non signée par Apple) (en test).
             - **iPad / iPhone** : le fichier `.ipa` (s'il est présent) s'installe avec Sideloadly ou AltStore
               en le signant avec votre identifiant Apple.
           files: dist/*
