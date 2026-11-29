@@ -227,7 +227,7 @@ class Pill extends StatelessWidget {
   final String text;
   final Color color;
   final double size;
-  const Pill(this.text, {super.key, this.color = kAccent, this.size = 10});
+  Pill(this.text, {super.key, this.color = kAccent, this.size = 10});
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -533,7 +533,7 @@ class Section extends StatelessWidget {
                         child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 19 * uiScale(context), fontWeight: FontWeight.w700, color: Colors.white)),
                       ),
-                      if (onMore != null) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.chevron_right, color: kAccent)),
+                      if (onMore != null) Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.chevron_right, color: kAccent)),
                     ]),
                   ),
                   if (subtitle.isNotEmpty) Text(subtitle, style: TextStyle(color: kMuted, fontSize: 12.5)),

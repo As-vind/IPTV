@@ -154,7 +154,7 @@ class _DetailScreenState extends State<DetailScreen> {
     }
 
     final info = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      Text(_series ? 'SÉRIE' : 'FILM', style: const TextStyle(color: kAccent, fontWeight: FontWeight.w900, letterSpacing: 2, fontSize: 12)),
+      Text(_series ? 'SÉRIE' : 'FILM', style: TextStyle(color: kAccent, fontWeight: FontWeight.w900, letterSpacing: 2, fontSize: 12)),
       const SizedBox(height: 4),
       Text(_title, style: TextStyle(fontSize: wide ? 36 : 26, fontWeight: FontWeight.w900, color: Colors.white, height: 1.1)),
       if ('${m?['tagline'] ?? ''}'.isNotEmpty)

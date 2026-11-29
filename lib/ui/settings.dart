@@ -707,7 +707,7 @@ class _LanReceiveDialogState extends State<LanReceiveDialog> {
       Text('puis choisissez le fichier .m3u / .m3u8, ou collez un lien M3U ou un compte Xtream (copier-coller).',
           style: TextStyle(color: kMuted)),
       const SizedBox(height: 14),
-      const Row(children: [
+      Row(children: [
         SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: kAccent)),
         SizedBox(width: 10),
         Text('En attente du fichier…'),

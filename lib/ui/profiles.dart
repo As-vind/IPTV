@@ -245,7 +245,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
                   ),
                 ),
             ]),
-            if (_err != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_err!, style: const TextStyle(color: kAccent))),
+            if (_err != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_err!, style: TextStyle(color: kAccent))),
           ]),
         ),
       ),

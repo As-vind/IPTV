@@ -1144,7 +1144,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ExcludeFocus(child: ExoVideo(ctl: _exo!))
             else
               Video(controller: _ctrl, controls: NoVideoControls, fill: Colors.black),
-            if (_buffering && _error.isEmpty) const Center(child: CircularProgressIndicator(color: kAccent)),
+            if (_buffering && _error.isEmpty) Center(child: CircularProgressIndicator(color: kAccent)),
             if (_osd.isNotEmpty)
               Align(
                 alignment: const Alignment(0, -.55),

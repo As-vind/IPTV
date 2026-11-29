@@ -208,7 +208,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
               Positioned.fill(child: stack),
               topIcons,
               if (s.loading)
-                const Positioned(top: 0, left: 0, right: 0,
+                Positioned(top: 0, left: 0, right: 0,
                     child: RepaintBoundary(child: LinearProgressIndicator(minHeight: 2, color: kAccent, backgroundColor: Colors.transparent))),
             ]),
           ),
@@ -220,7 +220,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
           stack,
           topIcons,
           if (s.loading)
-            const Positioned(top: 0, left: 0, right: 0, child: RepaintBoundary(child: LinearProgressIndicator(minHeight: 2, color: kAccent, backgroundColor: Colors.transparent))),
+            Positioned(top: 0, left: 0, right: 0, child: RepaintBoundary(child: LinearProgressIndicator(minHeight: 2, color: kAccent, backgroundColor: Colors.transparent))),
         ]),
         bottomNavigationBar: NavigationBar(
           backgroundColor: kPanel,
@@ -250,7 +250,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
               if (collapsed)
                 const Positioned(left: 14, bottom: 10, child: IgnorePointer(child: Signature(size: 17))),
               if (s.loading && collapsed)
-                const Positioned(top: 0, left: 0, right: 0,
+                Positioned(top: 0, left: 0, right: 0,
                     child: RepaintBoundary(child: LinearProgressIndicator(minHeight: 2, color: kAccent, backgroundColor: Colors.transparent))),
             ]),
           ),
@@ -309,7 +309,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
             const Text('SOURCE', style: TextStyle(color: Color(0xFF6B7183), fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1)),
             const SizedBox(height: 6),
             _sourcePicker(s),
-            if (s.loading) const Padding(padding: EdgeInsets.only(top: 8), child: RepaintBoundary(child: LinearProgressIndicator(minHeight: 2, color: kAccent))),
+            if (s.loading) Padding(padding: EdgeInsets.only(top: 8), child: RepaintBoundary(child: LinearProgressIndicator(minHeight: 2, color: kAccent))),
             const SizedBox(height: 10),
             const Align(alignment: Alignment.centerLeft, child: Signature(size: 19)),
           ]),

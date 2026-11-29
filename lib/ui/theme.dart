@@ -2,21 +2,19 @@ import 'package:flutter/material.dart';
 
 /// Couleurs fixes (identiques en thème sombre et clair).
 const kRed = Color(0xFFE8252C);
-const kAccent = Color(0xFF2E8BFF);
-const kBlue = Color(0xFF1A5FD8);
 
 /// Palette complète d'un thème. L'interface lit toujours les couleurs par leurs noms (kBg, kText…),
 /// qui renvoient celles du thème actif : changer de thème change toute l'application.
 class Pal {
   final bool light;
   final Color bg, bar, sideTop, sideBottom, card, card2, border, border2, text, ink, muted, soft;
-  final Color panel, surf, hi, focus, sel, ph1, ph2, phText, heroFade, field;
+  final Color panel, surf, hi, focus, sel, ph1, ph2, phText, heroFade, field, accent, blue;
   const Pal({
     required this.light, required this.bg, required this.bar, required this.sideTop, required this.sideBottom,
     required this.card, required this.card2, required this.border, required this.border2, required this.text,
     required this.ink, required this.muted, required this.soft, required this.panel, required this.surf,
     required this.hi, required this.focus, required this.sel, required this.ph1, required this.ph2,
-    required this.phText, required this.heroFade, required this.field,
+    required this.phText, required this.heroFade, required this.field, required this.accent, required this.blue,
   });
 
   /// Sombre : noir bleuté, texte blanc (le thème d'origine).
@@ -26,17 +24,17 @@ class Pal {
     text: Color(0xFFE6E8EE), ink: Color(0xFFFFFFFF), muted: Color(0xFF9AA0B2), soft: Color(0xFFC9CCD6),
     panel: Color(0xFF161A23), surf: Color(0xFF141821), hi: Color(0xFF22324A), focus: Color(0xFFFFFFFF),
     sel: Color(0xFF2E8BFF), ph1: Color(0xFF262A38), ph2: Color(0xFF1A1D27), phText: Color(0xFF5D6478),
-    heroFade: Color(0xFF040506), field: Color(0xFF141821),
+    heroFade: Color(0xFF040506), field: Color(0xFF141821), accent: Color(0xFF2E8BFF), blue: Color(0xFF1A5FD8),
   );
 
-  /// Clair : fond blanc bleuté, texte bleu nuit, menu latéral bleu.
+  /// Clair : fond blanc cassé, texte et menu latéral bleu nuit (bleus doux, rien de criard).
   static const lightPal = Pal(
-    light: true, bg: Color(0xFFF3F6FC), bar: Color(0xFFFFFFFF), sideTop: Color(0xFF2F6FF0), sideBottom: Color(0xFF1747B8),
-    card: Color(0xFFFFFFFF), card2: Color(0xFFEAF0FB), border: Color(0xFFD4DCEC), border2: Color(0xFFAEBBD4),
-    text: Color(0xFF17233F), ink: Color(0xFF0E1A36), muted: Color(0xFF56627E), soft: Color(0xFF3F4C6A),
-    panel: Color(0xFFFFFFFF), surf: Color(0xFFFFFFFF), hi: Color(0xFFD6E5FF), focus: Color(0xFF0B3FB8),
-    sel: Color(0xFF1A5FD8), ph1: Color(0xFFE4EAF6), ph2: Color(0xFFD2DBEE), phText: Color(0xFF8A97B3),
-    heroFade: Color(0xFF0B1630), field: Color(0xFFFFFFFF),
+    light: true, bg: Color(0xFFF4F5F8), bar: Color(0xFFFFFFFF), sideTop: Color(0xFF233250), sideBottom: Color(0xFF151E33),
+    card: Color(0xFFFFFFFF), card2: Color(0xFFECEFF4), border: Color(0xFFD9DEE7), border2: Color(0xFFB4BDCC),
+    text: Color(0xFF1B2436), ink: Color(0xFF121A2B), muted: Color(0xFF5B6476), soft: Color(0xFF414B5E),
+    panel: Color(0xFFFFFFFF), surf: Color(0xFFFFFFFF), hi: Color(0xFFE0E5EE), focus: Color(0xFF1C2B4A),
+    sel: Color(0xFF2B4168), ph1: Color(0xFFE6E9EF), ph2: Color(0xFFD6DBE4), phText: Color(0xFF8A93A5),
+    heroFade: Color(0xFF0E1526), field: Color(0xFFFFFFFF), accent: Color(0xFF3D5A88), blue: Color(0xFF2B4168),
   );
 }
 
@@ -68,6 +66,8 @@ Color get kPhB => _pal.ph2;
 Color get kPhText => _pal.phText;
 Color get kHeroFade => _pal.heroFade;
 Color get kField => _pal.field;
+Color get kAccent => _pal.accent; // bleu vif en sombre, bleu nuit doux en clair
+Color get kBlue => _pal.blue;
 
 ThemeData buildTheme({bool light = false}) {
   setPalette(light);

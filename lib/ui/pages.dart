@@ -260,7 +260,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
       child: Scaffold(
         appBar: AppBar(title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.w800))),
         body: cards == null
-            ? const Center(child: CircularProgressIndicator(color: kAccent))
+            ? Center(child: CircularProgressIndicator(color: kAccent))
             : cards.isEmpty
                 ? Center(
                     child: Padding(
@@ -585,7 +585,7 @@ class _Loading extends StatelessWidget {
           ? Column(mainAxisSize: MainAxisSize.min, children: [
               const Logo(height: 56),
               const SizedBox(height: 26),
-              const SizedBox(width: 34, height: 34, child: CircularProgressIndicator(color: kAccent, strokeWidth: 3)),
+              SizedBox(width: 34, height: 34, child: CircularProgressIndicator(color: kAccent, strokeWidth: 3)),
               const SizedBox(height: 16),
               Text('Chargement de « ${s.currentSource?['name'] ?? 'votre liste'} »…',
                   textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 15)),
@@ -661,7 +661,7 @@ class LocalPage extends StatelessWidget {
       children: [
         PageTitle('🏠 Jellyfin · vos films et séries', top: collapsed ? 96 : 38),
         if (s.localLoading && s.localItems.isEmpty)
-          const Padding(padding: EdgeInsets.all(34), child: Center(child: CircularProgressIndicator(color: kAccent)))
+          Padding(padding: EdgeInsets.all(34), child: Center(child: CircularProgressIndicator(color: kAccent)))
         else if (s.localItems.isEmpty)
           Padding(
             padding: const EdgeInsets.all(34),
