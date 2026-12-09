@@ -95,6 +95,12 @@ const List<String> kAvatarEmojis = ['', '🦤', '🦁', '🐯', '🦊', '🐼', 
   }
 }
 
+/// Accès pour les tests et les mesures de performance.
+@visibleForTesting
+(List<Item>, String) loadCacheFile(String path) => _loadCache(path);
+@visibleForTesting
+void saveCacheFile(String path, String info, List<Item> its) => _saveCache(path, info, its);
+
 /// Enregistre la liste d'une source : écrite fiche par fiche dans un fichier temporaire puis renommée
 /// (jamais de gros bloc en mémoire, et jamais de cache à moitié écrit si l'appareil s'éteint).
 void _saveCache(String path, String info, List<Item> its) {
