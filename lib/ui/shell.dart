@@ -1,5 +1,5 @@
 // Coque principale façon OCTO+ : menu latéral (tablette, TV) repliable en barre flottante, barre du bas (téléphone).
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/store.dart';
 import 'browse.dart';
@@ -10,6 +10,7 @@ import 'pages.dart';
 import 'scope.dart';
 import 'search.dart';
 import 'settings.dart';
+import 'styles.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -148,9 +149,13 @@ class _ShellState extends State<Shell> implements RootNavigator {
     }
     final phone = layoutPhone(context);
     final size = MediaQuery.sizeOf(context);
-    final collapsed = !phone && _collapsed(s, size.width);
+    final style = uiStyleOf(s);
+    // les nouvelles interfaces ont leur propre barre : pas de menu latéral ni de barre flottante
+    final collapsed = !phone && style == UiStyle.classic && _collapsed(s, size.width);
     final landscapePhone = phone && size.width > size.height;
-    final side = (!phone && !collapsed) ? _sidebarW(size.width, aspectOf(context)) : (landscapePhone ? 76.0 : 0.0);
+    final side = (!phone && !collapsed && style == UiStyle.classic)
+        ? _sidebarW(size.width, aspectOf(context))
+        : (landscapePhone || (!phone && style == UiStyle.immersive) ? 76.0 : 0.0);
     final k = layoutK(context, size.width - side, size.height);
     final keys = _nav.map((e) => e.key).toList();
     final stack = IndexedStack(
@@ -237,6 +242,35 @@ class _ShellState extends State<Shell> implements RootNavigator {
               ),
           ],
         ),
+      );
+    } else if (style != UiStyle.classic) {
+      final entries = [
+        for (final n in _nav)
+          if ((n.key != 'downloads' || s.downloadsEnabled) && (n.key != 'local' || s.localSources.isNotEmpty))
+            StyleNavEntry(n.key, n.icon, n.label),
+      ];
+      final profile = _avatarMenu(s, size: 32);
+      final content = Stack(fit: StackFit.expand, children: [
+        Positioned.fill(child: stack),
+        if (s.loading)
+          Positioned(top: 0, left: 0, right: 0,
+              child: RepaintBoundary(child: LinearProgressIndicator(minHeight: 2, color: kAccent, backgroundColor: Colors.transparent))),
+      ]);
+      body = Scaffold(
+        body: switch (style) {
+          UiStyle.immersive => Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              ImmersiveRail(entries: entries, current: _root, onGo: go, profile: profile),
+              Expanded(child: content),
+            ]),
+          UiStyle.magazine => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              MagazineHeader(entries: entries, current: _root, onGo: go, profile: profile),
+              Expanded(child: content),
+            ]),
+          _ => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              MosaicTopBar(entries: entries, current: _root, onGo: go, profile: profile),
+              Expanded(child: content),
+            ]),
+        },
       );
     } else {
       body = Scaffold(

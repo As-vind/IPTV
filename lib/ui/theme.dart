@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Couleurs fixes (identiques en thème sombre et clair).
 const kRed = Color(0xFFE8252C);
@@ -36,12 +36,42 @@ class Pal {
     sel: Color(0xFF2B4168), ph1: Color(0xFFE6E9EF), ph2: Color(0xFFD6DBE4), phText: Color(0xFF8A93A5),
     heroFade: Color(0xFF0E1526), field: Color(0xFFFFFFFF), accent: Color(0xFF3D5A88), blue: Color(0xFF2B4168),
   );
+
+  /// Papier : blanc cassé chaud, encre presque noire, rouge brique (interface « Magazine »).
+  static const paper = Pal(
+    light: true, bg: Color(0xFFF6F3EE), bar: Color(0xFFF6F3EE), sideTop: Color(0xFF2A2520), sideBottom: Color(0xFF1A1714),
+    card: Color(0xFFFFFFFF), card2: Color(0xFFEDE8E0), border: Color(0xFFD6CFC4), border2: Color(0xFFB5AC9E),
+    text: Color(0xFF1A1714), ink: Color(0xFF1A1714), muted: Color(0xFF5C564E), soft: Color(0xFF4A443D),
+    panel: Color(0xFFFFFFFF), surf: Color(0xFFFFFFFF), hi: Color(0xFFE6DFD4), focus: Color(0xFF1A1714),
+    sel: Color(0xFFA3241B), ph1: Color(0xFFE9E3D9), ph2: Color(0xFFDAD2C5), phText: Color(0xFF8C8478),
+    heroFade: Color(0xFF1A1714), field: Color(0xFFFFFFFF), accent: Color(0xFFA3241B), blue: Color(0xFF1A1714),
+  );
 }
 
 Pal _pal = Pal.dark;
 
-/// Active la palette sombre ou claire (appelé avant de reconstruire l'interface).
-void setPalette(bool light) => _pal = light ? Pal.lightPal : Pal.dark;
+/// Fond d'écran actif : le fond des pages devient un voile translucide de la couleur du thème,
+/// posé sur l'image ([veil] = opacité du voile, de 0 à 1).
+Pal _veiled(Pal p, double veil) {
+  final a = veil.clamp(0.0, 1.0);
+  return Pal(
+    light: p.light, bg: p.bg.withValues(alpha: a), bar: p.bar.withValues(alpha: (a + .25).clamp(0.0, 1.0)),
+    sideTop: p.sideTop.withValues(alpha: (a + .3).clamp(0.0, 1.0)), sideBottom: p.sideBottom.withValues(alpha: (a + .3).clamp(0.0, 1.0)),
+    card: p.card, card2: p.card2, border: p.border, border2: p.border2, text: p.text, ink: p.ink, muted: p.muted, soft: p.soft,
+    panel: p.panel, surf: p.surf, hi: p.hi, focus: p.focus, sel: p.sel, ph1: p.ph1, ph2: p.ph2, phText: p.phText,
+    heroFade: p.heroFade.withValues(alpha: a), field: p.field, accent: p.accent, blue: p.blue,
+  );
+}
+
+/// Active la palette sombre, claire ou papier (appelé avant de reconstruire l'interface).
+/// [veil] : opacité du fond des pages quand un fond d'écran est affiché (null = pas de fond d'écran).
+void setPalette(bool light, {bool paper = false, double? veil}) {
+  final p = paper ? Pal.paper : (light ? Pal.lightPal : Pal.dark);
+  _pal = veil == null ? p : _veiled(p, veil);
+}
+
+/// Vrai quand un fond d'écran est affiché derrière les pages.
+bool get kWallpaperOn => _pal.bg.a < 1;
 
 bool get kLight => _pal.light;
 Color get kBg => _pal.bg;
@@ -69,8 +99,9 @@ Color get kField => _pal.field;
 Color get kAccent => _pal.accent; // bleu vif en sombre, bleu nuit doux en clair
 Color get kBlue => _pal.blue;
 
-ThemeData buildTheme({bool light = false}) {
-  setPalette(light);
+ThemeData buildTheme({bool light = false, bool paper = false, double? veil}) {
+  if (paper) light = true;
+  setPalette(light, paper: paper, veil: veil);
   final p = _pal;
   final base = ThemeData(
     brightness: light ? Brightness.light : Brightness.dark,
@@ -82,6 +113,16 @@ ThemeData buildTheme({bool light = false}) {
     splashFactory: InkRipple.splashFactory,
   );
   return base.copyWith(
+    // avec un fond d'écran, les pages sont translucides : un fondu évite de voir deux pages glisser l'une sur l'autre
+    pageTransitionsTheme: veil == null
+        ? null
+        : const PageTransitionsTheme(builders: {
+            TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+            TargetPlatform.iOS: FadeForwardsPageTransitionsBuilder(),
+            TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
+            TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
+            TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
+          }),
     textTheme: base.textTheme.apply(bodyColor: p.text, displayColor: p.ink),
     iconTheme: IconThemeData(color: p.ink),
     dividerColor: p.border,

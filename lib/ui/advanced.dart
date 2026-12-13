@@ -4,17 +4,20 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:qr/qr.dart';
 
 import '../core/channels.dart';
+import '../core/desktop.dart';
 import '../core/models.dart';
 import '../core/store.dart';
+import '../core/text.dart';
 import 'scope.dart';
 import 'theme.dart';
 import 'widgets.dart';
 import 'tv_field.dart';
+import 'wallpaper.dart';
 
 const Map<String, String> _sectionTitles = {
   'Lecture': 'Lecture et anti-coupure',
@@ -57,6 +60,12 @@ class AdvancedSettings extends StatelessWidget {
         continue;
       }
       if (st.key == 'passthrough' && !Platform.isAndroid) continue;
+      if (st.key == 'pc_fullscreen' && !isDesktop) continue;
+      if (st.key == 'wallpaper') {
+        out.add(const WallpaperPicker());
+        continue;
+      }
+      if (st.key == 'wallpaper_dim' && s.wallpaper == 'none') continue;
       switch (st.type) {
         case 'bool':
           out.add(SwitchListTile(
@@ -125,7 +134,7 @@ class QrView extends StatelessWidget {
   const QrView(this.data, {super.key, this.size = 170});
   @override
   Widget build(BuildContext context) {
-    final img = QrImage(QrCode.fromData(data: data, errorCorrectLevel: QrErrorCorrectLevel.M));
+    final img = QrImage(QrCode(payload: QrPayload.fromString(data), errorCorrectLevel: QrErrorCorrectLevel.medium));
     return Container(
       width: size,
       height: size,
@@ -257,7 +266,8 @@ class MaintenanceCard extends StatelessWidget {
           final name = 'iptv-player-sauvegarde-${n.year}${n.month.toString().padLeft(2, '0')}${n.day.toString().padLeft(2, '0')}.json';
           String? path;
           try {
-            path = await FilePicker.platform.saveFile(fileName: name, bytes: utf8.encode(txt));
+            final u = await FilePicker.saveFile(fileName: name, bytes: utf8.encode(txt), mimeType: 'application/json');
+            path = u == null ? null : (u.scheme == 'file' ? u.toFilePath() : '$u');
           } catch (_) {}
           if (path == null) {
             final f = File('${s.dataDir.path}/sauvegardes/$name');
@@ -274,10 +284,9 @@ class MaintenanceCard extends StatelessWidget {
       OutlinedButton.icon(
         onPressed: () async {
           try {
-            final r = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
-            final f = r?.files.single;
-            if (f == null) return;
-            final bytes = f.bytes ?? await File(f.path!).readAsBytes();
+            final r = await FilePicker.pickFiles(type: FileType.any);
+            if (r.isEmpty) return;
+            final bytes = await r.single.xFile.readAsBytes();
             await s.restore(Map<String, dynamic>.from(jsonDecode(utf8.decode(bytes)) as Map));
             if (context.mounted) toast(context, 'Configuration restaurée ✓');
           } catch (e) {
@@ -336,7 +345,7 @@ Future<void> editGuide(BuildContext context, Map<String, dynamic> src) async {
     ),
   );
   if (url == null) return;
-  if (url.isNotEmpty && !RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) {
+  if (url.isNotEmpty && !httpSchemeRe.hasMatch(url)) {
     if (context.mounted) toast(context, "L'adresse doit commencer par http:// ou https://");
     return;
   }

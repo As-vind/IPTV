@@ -3,13 +3,14 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/meta.dart';
 import '../core/jellyfin.dart';
 import '../core/playlist_import.dart';
 import 'advanced.dart';
+import 'update_card.dart';
 import 'tv_field.dart';
 import '../core/store.dart';
 import 'scope.dart';
@@ -150,13 +151,11 @@ class _SourceDialogState extends State<_SourceDialog> {
   Future<void> _pick() async {
     setState(() => _err = null);
     try {
-      // withData: false — le fichier est lu directement depuis le disque (pas de copie géante en mémoire)
-      final r = await FilePicker.platform.pickFiles(type: FileType.any, withData: false, allowMultiple: false);
-      if (r == null || r.files.isEmpty) return;
-      final f = r.files.single;
+      final r = await FilePicker.pickFiles(type: FileType.any);
+      if (r.isEmpty) return;
+      final f = r.single;
       setState(() => _busy = true);
-      final bytes = f.path != null ? await File(f.path!).readAsBytes() : f.bytes;
-      if (bytes == null) throw Exception('fichier illisible');
+      final bytes = f.path != null ? await File(f.path!).readAsBytes() : await f.xFile.readAsBytes();
       await _gotFile(f.name, bytes);
     } catch (e) {
       if (mounted) {
@@ -516,7 +515,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Paramètres')),
       // toute la page reste construite : la télécommande peut toujours descendre vers les réglages suivants
-      body: ListView(cacheExtent: 6000, padding: EdgeInsets.fromLTRB(pad, 0, pad, 50), children: [
+      body: ListView(scrollCacheExtent: const ScrollCacheExtent.pixels(6000), padding: EdgeInsets.fromLTRB(pad, 0, pad, 50), children: [
         _h('Sources'),
         for (final src in s.sources)
           Card(
@@ -600,6 +599,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onSelected: (_) => s.setLang(code),
             ),
         ]),
+        _h('Mises à jour'),
+        const UpdateCard(),
         _h('Lecture, pré-chargement et téléchargements'),
         Text(
             "Pré-chargement : le film ou l'épisode se télécharge en avance pendant que vous regardez. Si la connexion "

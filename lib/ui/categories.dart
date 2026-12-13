@@ -1,5 +1,5 @@
 // Page Catégories : tuiles Films / Séries / Chaînes TV.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'nav.dart';
 import 'scope.dart';

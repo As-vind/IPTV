@@ -1,4 +1,4 @@
-// Fonctions avancées (sans interface), identiques à la version Windows (windows/iptv_plus.py) :
+// Fonctions avancées (sans interface) :
 // regroupement des chaînes et qualités, stabilité des flux, choix de la qualité, profils de lecture,
 // réglages, guide TV XMLTV, nettoyage du cache.
 import 'dart:convert';
@@ -14,14 +14,24 @@ const Map<String, int> kQCodes = {'4k': 4, 'fhd': 3, 'hd': 2, 'sd': 1};
 // débit nécessaire (octets/s) pour chaque qualité
 const Map<int, int> kQNeed = {4: 2200000, 3: 900000, 2: 450000, 1: 200000, 0: 450000};
 
-String _sup(String s) => s
-    .replaceAll('ᴴ', 'H')
-    .replaceAll('ᴰ', 'D')
-    .replaceAll('ᵁ', 'U')
-    .replaceAll('ᶠ', 'F')
-    .replaceAll('ˢ', 'S')
-    .replaceAll('ᴷ', 'K')
-    .replaceAll('⁴', '4');
+/// Vrai si le texte peut contenir une lettre en exposant (toutes au-delà de U+02E1) : sinon rien à remplacer.
+bool _maySup(String s) {
+  for (var i = 0; i < s.length; i++) {
+    if (s.codeUnitAt(i) > 0x2E1) return true;
+  }
+  return false;
+}
+
+String _sup(String s) => !_maySup(s)
+    ? s
+    : s
+        .replaceAll('ᴴ', 'H')
+        .replaceAll('ᴰ', 'D')
+        .replaceAll('ᵁ', 'U')
+        .replaceAll('ᶠ', 'F')
+        .replaceAll('ˢ', 'S')
+        .replaceAll('ᴷ', 'K')
+        .replaceAll('⁴', '4');
 
 RegExp _tok(String p) => RegExp('(?<![A-Za-z0-9])(?:$p)(?![A-Za-z0-9])', caseSensitive: false);
 final List<(int, RegExp)> _qre = [
@@ -34,6 +44,9 @@ final RegExp _decorRe = RegExp(
     r'(?<![A-Za-z0-9])(?:HEVC|H\.?26[45]|X26[45]|AVC|\d{2,3}\s?FPS|HDR(?:10\+?)?|DV|DOLBY\s*VISION|'
     r'BACKUP|BK|ALT(?:ERNATIVE)?|RAW|VIP|NEW|ORIG(?:INAL)?|MULTI|DIRECT|LIVE|TEST|\(?\d\)?$)(?![A-Za-z0-9])',
     caseSensitive: false);
+final RegExp _qualityOnlyWordsRe = RegExp(r'\b(cha[iî]nes?|channels?|tv|live)\b', caseSensitive: false);
+final RegExp _sepOnlyRe = RegExp(r'[\s\-|:._/]+');
+final RegExp _nonAlnumPlusRe = RegExp(r'[^a-z0-9+]+');
 final RegExp _symbRe = RegExp(r'''[◉●○★☆✦✪♦◆▶►•|\[\](){}<>«»"'`~*#_]+''');
 
 String _trimChars(String s, String chars) {
@@ -63,24 +76,27 @@ String stripQuality(String name) {
   for (final (_, rx) in _qre) {
     t = t.replaceAll(rx, ' ');
   }
-  t = t.replaceAll(_decorRe, ' ').replaceAll(RegExp(r'[\[\(]\s*[\]\)]'), ' ');
-  return _trimChars(t.replaceAll(RegExp(r'\s{2,}'), ' '), ' -|:._–/');
+  t = t.replaceAll(_decorRe, ' ').replaceAll(emptyBracketsRe, ' ');
+  return _trimChars(t.replaceAll(multiSpaceRe, ' '), ' -|:._–/');
 }
+
+/// Nom sans préfixe pays ni mention de qualité (vide si rien ne reste).
+String _bareName(String name) {
+  final s = stripLeadTags(name);
+  return stripQuality(s.isEmpty ? name : s);
+}
+
+String _displayOf(String name, String bare) => bare.isEmpty ? name.trim() : bare;
 
 /// Nom affiché d'une chaîne regroupée : sans préfixe pays ni mention de qualité.
-String displayName(String name) {
-  var s = stripLeadTags(name);
-  if (s.isEmpty) s = name;
-  s = stripQuality(s);
-  return s.isEmpty ? name.trim() : s;
-}
+String displayName(String name) => _displayOf(name, _bareName(name));
 
 /// Clé de regroupement : pays + nom sans qualité (les variantes régionales, de langue et « +1 » restent distinctes).
-String? channelKey(String name, String country) {
-  var s = stripLeadTags(name);
-  if (s.isEmpty) s = name;
-  s = stripQuality(s).replaceAll(_symbRe, ' ');
-  s = norm(s).replaceAll(RegExp(r'[^a-z0-9+]+'), '');
+String? channelKey(String name, String country) => _keyOf(_bareName(name), country);
+
+String? _keyOf(String bare, String country) {
+  var s = bare.replaceAll(_symbRe, ' ');
+  s = norm(s).replaceAll(_nonAlnumPlusRe, '');
   if (s.length < 2) return null;
   return '${country.isEmpty ? 'ZZ' : country}|$s';
 }
@@ -92,8 +108,8 @@ bool _qualityOnlyGroup(String group) {
   for (final (_, rx) in _qre) {
     g = g.replaceAll(rx, ' ');
   }
-  g = g.replaceAll(_decorRe, ' ').replaceAll(RegExp(r'\b(cha[iî]nes?|channels?|tv|live)\b', caseSensitive: false), ' ');
-  return g.replaceAll(RegExp(r'[\s\-|:._/]+'), '').isEmpty;
+  g = g.replaceAll(_decorRe, ' ').replaceAll(_qualityOnlyWordsRe, ' ');
+  return g.replaceAll(_sepOnlyRe, '').isEmpty;
 }
 
 /// Regroupe les chaînes identiques (SD / HD / FHD / 4K, flux de secours) en une seule entrée.
@@ -101,17 +117,23 @@ bool _qualityOnlyGroup(String group) {
 List<Item> groupVariants(List<Item> items) {
   final out = <Item>[];
   final byKey = <String, Item>{};
+  // peu de catégories différentes : le test « catégorie de qualité seulement » est calculé une fois pour chacune
+  final qOnly = <String, bool>{};
+  bool qualityOnly(String g) => qOnly[g] ??= _qualityOnlyGroup(g);
   for (final it in items) {
     if (it.kind != 'live') {
       out.add(it);
       continue;
     }
     final v = Variant(url: it.url, name: it.name, q: qualityOf(it.name, it.group), group: it.group, opts: it.opts);
-    final key = channelKey(it.name, it.country);
+    final bare = _bareName(it.name);
+    final key = _keyOf(bare, it.country);
     final rep = key == null ? null : byKey[key];
     if (rep == null) {
+      // nom affiché préparé ici (même calcul que displayName) : prepareLibrary n'a pas à le refaire
       final c = it.copy()
         ..variants = [v]
+        ..title = _displayOf(it.name, bare)
         ..ckey = key ?? 'u|${it.url}';
       if (key != null) byKey[key] = c;
       out.add(c);
@@ -122,7 +144,7 @@ List<Item> groupVariants(List<Item> items) {
     if (rep.logo.isEmpty && it.logo.isNotEmpty) rep.logo = it.logo;
     if (rep.streamId.isEmpty && it.streamId.isNotEmpty) rep.streamId = it.streamId;
     if (rep.tvgId.isEmpty && it.tvgId.isNotEmpty) rep.tvgId = it.tvgId;
-    if (_qualityOnlyGroup(rep.group) && !_qualityOnlyGroup(it.group)) rep.group = it.group;
+    if (rep.group != it.group && qualityOnly(rep.group) && !qualityOnly(it.group)) rep.group = it.group;
   }
   for (final rep in out) {
     if (rep.variants.length < 2) continue;
@@ -144,7 +166,7 @@ String? stableKey(Item it) {
     final k = it.ckey.isNotEmpty ? it.ckey : channelKey(it.name, it.country);
     return k == null ? null : 'live|$k';
   }
-  final t = norm(it.title.isNotEmpty ? it.title : it.name).replaceAll(RegExp(r'[^a-z0-9]+'), '');
+  final t = alnumKey(it.title.isNotEmpty ? it.title : it.name);
   return t.isEmpty ? null : '${it.kind}|$t|${it.year}';
 }
 
@@ -270,9 +292,13 @@ int? networkCap(num bytesPerS) {
 }
 
 /// Indice du flux à lire (voir la version Windows : pick_variant).
-int pickVariant(List<Variant> vs, {String pref = 'auto', int cap = 4, StreamStats? stats, Set<String> exclude = const {}, int? below}) {
+int pickVariant(List<Variant> vs,
+    {String pref = 'auto', int cap = 4, StreamStats? stats, Set<String> exclude = const {}, int? below}) {
   if (vs.isEmpty) return 0;
-  var cands = [for (var i = 0; i < vs.length; i++) if (!exclude.contains(vs[i].url)) i];
+  var cands = [
+    for (var i = 0; i < vs.length; i++)
+      if (!exclude.contains(vs[i].url)) i
+  ];
   int eff(int i) => vs[i].q == 0 ? 2 : vs[i].q;
   double sc(int i) => stats?.score(vs[i].url) ?? 0;
   if (below != null) {
@@ -343,6 +369,7 @@ const List<Setting> kSettings = [
     ('sd', 'SD'),
   ]),
   Setting('Chaînes', 'upgrade', 'Revenir à une meilleure qualité quand la connexion est stable', 'bool', true),
+  Setting('Vidéo', 'pc_fullscreen', 'Ordinateur : lecture en plein écran (F ou double-clic pour basculer)', 'bool', true),
   Setting('Vidéo', 'hwdec', 'Accélération matérielle', 'bool', true),
   Setting('Vidéo', 'engine2', 'Lecteur (Android)', 'choice', 'exo', choices: [
     ('exo', 'ExoPlayer pour films et séries — fluide en 4K / HDR, sous-titres et pistes audio (recommandé)'),
@@ -376,7 +403,8 @@ const List<Setting> kSettings = [
     ('50', '50 Hz'),
     ('60', '60 Hz'),
   ]),
-  Setting('Vidéo', 'hdr', 'HDR', 'choice', 'auto', choices: [('auto', "Automatique (selon l'écran)"), ('sdr', 'Convertir en SDR')]),
+  Setting('Vidéo', 'hdr', 'HDR', 'choice', 'auto',
+      choices: [('auto', "Automatique (selon l'écran)"), ('sdr', 'Convertir en SDR')]),
   Setting('Vidéo', 'max_res', 'Résolution maximale', 'choice', 'auto', choices: [
     ('auto', "Automatique (selon l'écran)"),
     ('4k', '4K'),
@@ -411,11 +439,29 @@ const List<Setting> kSettings = [
     ('tv', 'Télévision'),
     ('projector', 'Vidéoprojecteur'),
   ]),
+  Setting('Affichage', 'ui_style', 'Interface', 'choice', 'classic', choices: [
+    ('classic', 'Classique (menu latéral et rangées)'),
+    ('mosaic', 'Mosaïque (grille d\'affiches et fiche à droite)'),
+    ('immersive', 'Plein écran (grande image et affiches en bas)'),
+    ('magazine', 'Magazine (clair, façon journal)'),
+  ]),
   Setting('Affichage', 'ui_theme', 'Thème', 'choice', 'dark', choices: [
     ('dark', 'Sombre'),
     ('light', 'Clair (blanc et bleu)'),
     ('auto', "Automatique (selon l'appareil)"),
   ]),
+  Setting('Affichage', 'wallpaper', "Fond d'écran", 'choice', 'none', choices: [
+    ('none', 'Aucun (couleur du thème)'),
+    ('argent', 'Argent'),
+    ('or', 'Or'),
+    ('sauge', 'Sauge'),
+    ('rubis', 'Rubis'),
+    ('nuit', 'Nuit bleue'),
+    ('ivoire', 'Ivoire'),
+    ('emeraude', 'Émeraude'),
+    ('custom', 'Image personnelle'),
+  ]),
+  Setting('Affichage', 'wallpaper_dim', "Fond d'écran : voile pour la lisibilité (%)", 'int', 55, lo: 0, hi: 90),
   Setting('Affichage', 'ui_inches', "Taille de l'écran (diagonale)", 'choice', 'auto', choices: [
     ('auto', 'Automatique'),
     ('24', "Jusqu'à 27\" (moniteur)"),
@@ -433,13 +479,21 @@ const List<Setting> kSettings = [
     ('90', '90 %'),
     ('100', '100 %'),
   ]),
-  Setting('Maintenance', 'auto_refresh_h', 'Actualisation automatique des listes (heures, 0 = jamais)', 'int', 24, lo: 0, hi: 168),
+  Setting('Maintenance', 'update_check', 'Rechercher les mises à jour au démarrage (GitHub)', 'bool', true),
+  Setting('Maintenance', 'auto_refresh_h', 'Actualisation automatique des listes (heures, 0 = jamais)', 'int', 24,
+      lo: 0, hi: 168),
   Setting('Maintenance', 'cache_max_mb', "Taille maximale du cache d'images (Mo)", 'int', 500, lo: 50, hi: 5000),
   Setting('Maintenance', 'auto_backup', 'Sauvegarde automatique quotidienne de la configuration', 'bool', true),
 ];
 final Map<String, Setting> kSettingByKey = {for (final s in kSettings) s.key: s};
 const Map<String, String> kLang3 = {
-  'fr': 'fr,fra,fre', 'en': 'en,eng', 'es': 'es,spa', 'de': 'de,deu,ger', 'it': 'it,ita', 'ar': 'ar,ara', 'pt': 'pt,por',
+  'fr': 'fr,fra,fre',
+  'en': 'en,eng',
+  'es': 'es,spa',
+  'de': 'de,deu,ger',
+  'it': 'it,ita',
+  'ar': 'ar,ara',
+  'pt': 'pt,por',
 };
 
 /// Valide une valeur reçue (interface, administration web) ; lève FormatException si elle est incorrecte.
@@ -507,7 +561,7 @@ bool autoCacheRelax(Map<String, dynamic> cfg) {
   try {
     if (Platform.isAndroid || Platform.isLinux) {
       final l = File('/proc/meminfo').readAsLinesSync().first;
-      ram = (int.tryParse(RegExp(r'\d+').firstMatch(l)?.group(0) ?? '') ?? 0) ~/ 1024;
+      ram = (int.tryParse(_digitsRe.firstMatch(l)?.group(0) ?? '') ?? 0) ~/ 1024;
     }
   } catch (_) {}
   final tier = (cores <= 2 || (ram > 0 && ram < 2500)) ? 'low' : (cores >= 8 && ram >= 6000 ? 'high' : 'mid');
@@ -522,9 +576,17 @@ final RegExp _descRe = RegExp(r'<desc\b[^>]*>(.*?)</desc>', dotAll: true);
 final RegExp _chanRe = RegExp(r'<channel\b[^>]*\bid="([^"]*)"[^>]*>(.*?)</channel>', dotAll: true);
 final RegExp _dnameRe = RegExp(r'<display-name\b[^>]*>(.*?)</display-name>', dotAll: true);
 
+final RegExp _cdataRe = RegExp(r'<!\[CDATA\[(.*?)\]\]>', dotAll: true);
+final RegExp _tagRe = RegExp(r'<[^>]+>');
+final RegExp _xmltvTimeRe = RegExp(r'(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)\s*([+-]\d{4})?');
+final RegExp _digitsRe = RegExp(r'\d+');
+
 String _xmlText(String s) {
-  s = s.replaceAllMapped(RegExp(r'<!\[CDATA\[(.*?)\]\]>', dotAll: true), (m) => m.group(1)!);
-  s = s.replaceAll(RegExp(r'<[^>]+>'), '');
+  if (s.contains('<')) {
+    s = s.replaceAllMapped(_cdataRe, (m) => m.group(1)!);
+    s = s.replaceAll(_tagRe, '');
+  }
+  if (!s.contains('&')) return s.trim();
   return s
       .replaceAll('&lt;', '<')
       .replaceAll('&gt;', '>')
@@ -536,7 +598,7 @@ String _xmlText(String s) {
 }
 
 int xmltvTime(String s) {
-  final m = RegExp(r'(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)\s*([+-]\d{4})?').firstMatch(s.trim());
+  final m = _xmltvTimeRe.firstMatch(s.trim());
   if (m == null) return 0;
   int g(int i) => int.parse(m.group(i)!);
   final utc = DateTime.utc(g(1), g(2), g(3), g(4), g(5), g(6)).millisecondsSinceEpoch ~/ 1000;
@@ -554,7 +616,7 @@ Map<String, dynamic> parseXmltv(List<int> data) {
   final names = <String, String>{};
   for (final m in _chanRe.allMatches(text)) {
     for (final d in _dnameRe.allMatches(m.group(2)!)) {
-      final k = norm(stripQuality(_xmlText(d.group(1)!))).replaceAll(RegExp(r'[^a-z0-9]+'), '');
+      final k = alnumKey(stripQuality(_xmlText(d.group(1)!)));
       if (k.isNotEmpty) names.putIfAbsent(k, () => m.group(1)!);
     }
   }
@@ -581,7 +643,7 @@ List<Map<String, dynamic>> guideEpg(Map<String, dynamic>? guide, Item it) {
   final progs = (guide['progs'] as Map?) ?? {};
   var cid = it.tvgId;
   if (!progs.containsKey(cid)) {
-    final k = norm(displayName(it.name)).replaceAll(RegExp(r'[^a-z0-9]+'), '');
+    final k = alnumKey(displayName(it.name));
     cid = '${((guide['names'] as Map?) ?? {})[k] ?? ''}';
   }
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;

@@ -64,6 +64,7 @@ final RegExp _prefixRe =
     RegExp(r'^[\s|\[\(\{#★•▶\-]*(EX-?YU|LATINO|ARABIC|AFRICA|AFRIQUE|[A-Z]{2,3})(?=\s*[|\]\)\}:\-–»/]|\s|$)');
 final RegExp _suffixRe = RegExp(r'(?:^|[\s\(\[|])([A-Z]{2,3})[\)\]|]?\s*$');
 final RegExp _tvgRe = RegExp(r'\.([a-z]{2})(?:@|$)');
+final RegExp _tvgCountrySep = RegExp(r'[;,|/ ]+');
 
 String? resolveCountry(String tok) {
   var t = tok.toUpperCase().replaceAll('-', '').replaceAll(' ', '');
@@ -72,7 +73,7 @@ String? resolveCountry(String tok) {
 }
 
 String detectCountry({String group = '', String name = '', String tvgCountry = '', String tvgId = ''}) {
-  for (final raw in tvgCountry.split(RegExp(r'[;,|/ ]+'))) {
+  for (final raw in tvgCountry.isEmpty ? const <String>[] : tvgCountry.split(_tvgCountrySep)) {
     var t = raw.trim().toUpperCase();
     if (t == 'UK') t = 'GB';
     if (kCountries.containsKey(t) && t != 'ZZ') return t;

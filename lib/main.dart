@@ -1,22 +1,48 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'core/desktop.dart';
 import 'core/net.dart';
 import 'core/store.dart';
+import 'core/wallpaper.dart';
 import 'ui/layout.dart';
 import 'ui/profiles.dart';
 import 'ui/scope.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
+import 'ui/update_card.dart';
+import 'ui/wallpaper.dart';
 
-Future<void> main() async {
+/// Messages courts affichés hors de tout écran (listes déposées ou ouvertes avec l'application).
+final messengerKey = GlobalKey<ScaffoldMessengerState>();
+
+void _say(String msg) => messengerKey.currentState
+  ?..hideCurrentSnackBar()
+  ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 4)));
+
+/// Ajoute des listes M3U (fichiers déposés sur la fenêtre, ou ouverts avec l'application).
+Future<void> importPlaylistFiles(AppState state, List<String> paths) async {
+  for (final p in paths) {
+    try {
+      final name = await state.importPlaylistFile(p);
+      _say('Liste « $name » ajoutée ✓');
+    } catch (e) {
+      _say('Impossible d’ajouter ${File(p).uri.pathSegments.last} : ${e is FormatException ? e.message : e}');
+    }
+  }
+}
+
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Desktop.init();
   MediaKit.ensureInitialized();
   HttpOverrides.global = LaxHttpOverrides();
   final state = AppState();
@@ -36,12 +62,26 @@ Future<void> main() async {
   ic.maximumSizeBytes = (low ? 40 : state.sys.isTv ? 70 : 120) << 20;
   ic.maximumSize = low ? 600 : 1000; // images décodées à leur taille d'affichage : bien plus nombreuses dans le même budget
   // activité de l'utilisateur : les tâches lourdes (actualisation automatique) attendent qu'il soit au repos
-  HardwareKeyboard.instance.addHandler((_) {
+  HardwareKeyboard.instance.addHandler((e) {
     state.lastInput = DateTime.now();
-    return false;
+    return Desktop.onKey(e); // F11 : plein écran (ordinateur)
   });
   GestureBinding.instance.pointerRouter.addGlobalRoute((_) => state.lastInput = DateTime.now());
   runApp(IptvApp(state: state));
+  // nouvelle version publiée sur GitHub : proposée au démarrage (au plus deux fois par jour)
+  unawaited(state.updater.autoCheck().then((ok) {
+    if (!ok) return;
+    messengerKey.currentState?.showSnackBar(SnackBar(
+      content: Text('Nouvelle version ${state.updater.latest!.version} disponible'),
+      duration: const Duration(seconds: 12),
+      action: SnackBarAction(label: 'Installer', onPressed: () => unawaited(installUpdate(state, _say))),
+    ));
+  }));
+  // double-clic sur un fichier .m3u, ou « Ouvrir avec IPTV Player » (ordinateur)
+  final files = playlistArgs(args);
+  if (files.isNotEmpty) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(importPlaylistFiles(state, files)));
+  }
 }
 
 class IptvApp extends StatefulWidget {
@@ -56,6 +96,9 @@ class IptvApp extends StatefulWidget {
     return false;
   }
 
+  /// L'interface « Magazine » a sa propre palette claire, couleur papier.
+  static bool wantsPaper(AppState s) => '${s.pset['ui_style'] ?? 'classic'}' == 'magazine';
+
   @override
   State<IptvApp> createState() => _IptvAppState();
 }
@@ -64,12 +107,24 @@ class IptvApp extends StatefulWidget {
 /// sinon tout l'écran se redessine sans arrêt et la navigation à la télécommande devient lourde).
 class _IptvAppState extends State<IptvApp> {
   late bool _light;
+  late bool _paper;
+  double? _veil;
+  String _wall = '';
   late ThemeData _theme;
+
+  String _wallKey() => '${widget.state.wallpaper}|${widget.state.cfg['wallpaper_file'] ?? ''}';
+
+  /// Opacité du voile des pages quand un fond d'écran est choisi (null = pas de fond d'écran).
+  double? _wantsVeil() {
+    final s = widget.state;
+    if (s.wallpaper == 'none') return null;
+    return (((s.pset['wallpaper_dim'] as num?) ?? 55) / 100).clamp(0.0, 0.9).toDouble();
+  }
 
   @override
   void initState() {
     super.initState();
-    _apply(IptvApp.wantsLight(widget.state));
+    _apply(IptvApp.wantsLight(widget.state), IptvApp.wantsPaper(widget.state));
     widget.state.addListener(_onState);
   }
 
@@ -79,9 +134,12 @@ class _IptvAppState extends State<IptvApp> {
     super.dispose();
   }
 
-  void _apply(bool light) {
-    _light = light;
-    _theme = buildTheme(light: light); // active aussi la palette (setPalette)
+  void _apply(bool light, bool paper) {
+    _paper = paper;
+    _light = light || paper;
+    _veil = _wantsVeil();
+    _wall = _wallKey();
+    _theme = buildTheme(light: light, paper: paper, veil: _veil); // active aussi la palette (setPalette)
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
@@ -91,8 +149,12 @@ class _IptvAppState extends State<IptvApp> {
   }
 
   void _onState() {
-    final l = IptvApp.wantsLight(widget.state);
-    if (l != _light) setState(() => _apply(l));
+    final l = IptvApp.wantsLight(widget.state), p = IptvApp.wantsPaper(widget.state);
+    if ((l || p) != _light || p != _paper || _wantsVeil() != _veil) {
+      setState(() => _apply(l, p));
+    } else if (_wallKey() != _wall) {
+      setState(() => _wall = _wallKey()); // autre fond, ou image personnelle remplacée
+    }
   }
 
   @override
@@ -105,12 +167,23 @@ class _IptvAppState extends State<IptvApp> {
           SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
         },
         child: MaterialApp(
-          key: ValueKey(_light),
+          key: ValueKey('$_light-$_paper'),
           title: kAppTitle,
           debugShowCheckedModeBanner: false,
           theme: _theme,
           themeAnimationDuration: Duration.zero,
-          builder: (context, child) => UiScale(child: child ?? const SizedBox()),
+          scaffoldMessengerKey: messengerKey,
+          builder: (context, child) {
+            Widget ui = UiScale(child: child ?? const SizedBox());
+            if (_veil != null) {
+              ui = Stack(fit: StackFit.expand, children: [
+                ColoredBox(color: kLight ? Colors.white : Colors.black),
+                WallpaperLayer(state: widget.state),
+                ui,
+              ]);
+            }
+            return isDesktop ? PlaylistDrop(state: widget.state, child: ui) : ui;
+          },
           home: const RootGate(),
         ),
       ),
@@ -152,6 +225,65 @@ class UiScale extends StatelessWidget {
         alignment: Alignment.topLeft,
         child: SizedBox(width: size.width, height: size.height, child: child),
       ),
+    );
+  }
+}
+
+/// Ordinateur : une liste M3U glissée sur la fenêtre est ajoutée aux sources.
+class PlaylistDrop extends StatefulWidget {
+  final AppState state;
+  final Widget child;
+  const PlaylistDrop({super.key, required this.state, required this.child});
+  @override
+  State<PlaylistDrop> createState() => _PlaylistDropState();
+}
+
+class _PlaylistDropState extends State<PlaylistDrop> {
+  bool _over = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _over = true),
+      onDragExited: (_) => setState(() => _over = false),
+      onDragDone: (d) {
+        setState(() => _over = false);
+        final paths = [for (final f in d.files) f.path];
+        final img = paths.where(wallpaperFileRe.hasMatch).toList();
+        if (img.isNotEmpty) {
+          // une image glissée devient le fond d'écran, choisie aussitôt
+          unawaited(() async {
+            try {
+              await widget.state.setCustomWallpaper(await File(img.first).readAsBytes(), img.first);
+              _say("Fond d'écran appliqué ✓ (Paramètres → Affichage pour en changer)");
+            } catch (e) {
+              _say('Image impossible à utiliser : $e');
+            }
+          }());
+        }
+        final ok = paths.where(playlistFileRe.hasMatch).toList();
+        if (ok.isEmpty) {
+          if (img.isEmpty) _say('Déposez une liste .m3u / .m3u8 / .txt, ou une image pour le fond d’écran');
+          return;
+        }
+        unawaited(importPlaylistFiles(widget.state, ok));
+      },
+      child: Stack(fit: StackFit.expand, children: [
+        widget.child,
+        if (_over)
+          IgnorePointer(
+            child: Container(
+              color: const Color(0xCC0B183E),
+              alignment: Alignment.center,
+              child: const Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.playlist_add, size: 72, color: Colors.white),
+                SizedBox(height: 12),
+                Text('Déposez une liste M3U, ou une image pour le fond d’écran',
+                    style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
+              ]),
+            ),
+          ),
+      ]),
     );
   }
 }

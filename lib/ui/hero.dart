@@ -2,7 +2,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/meta.dart';
 import '../core/models.dart';
@@ -45,7 +45,7 @@ class _HeroBannerState extends State<HeroBanner> {
       });
     }
     _t = Timer.periodic(const Duration(seconds: 8), (_) {
-      if (!mounted || !TickerMode.of(context) || !_pc.hasClients) return;
+      if (!mounted || !TickerMode.valuesOf(context).enabled || !_pc.hasClients) return;
       _pc.nextPage(duration: const Duration(milliseconds: 750), curve: Curves.easeOutCubic);
     });
   }

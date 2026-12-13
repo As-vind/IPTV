@@ -1,4 +1,4 @@
-// Administration web locale (même page et même API que la version Windows : windows/admin.html).
+// Administration web locale (page : assets/admin.html).
 // Accessible uniquement depuis le réseau local, protégée par un code PIN.
 import 'dart:async';
 import 'dart:convert';
@@ -32,7 +32,7 @@ class AdminServer {
   Future<void> start(int wanted, String code) async {
     pin = code;
     if (_srv != null) return;
-    _html ??= await rootBundle.loadString('windows/admin.html');
+    _html ??= await rootBundle.loadString('assets/admin.html');
     Object? last;
     for (final p in [wanted, for (var i = 8081; i < 8100; i++) i]) {
       try {
@@ -53,6 +53,27 @@ class AdminServer {
     await _srv?.close(force: true);
     _srv = null;
     urls = [];
+  }
+
+  /// Comparaison en temps constant (la durée ne révèle pas combien de chiffres du code sont justes).
+  static bool sameSecret(String a, String b) {
+    if (a.length != b.length) return false;
+    var d = 0;
+    for (var i = 0; i < a.length; i++) {
+      d |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return d == 0;
+  }
+
+  /// Nom d'hôte demandé par le navigateur : une adresse IP, localhost ou un nom « .local ».
+  /// Refuse les autres noms, qu'un site web malveillant pourrait faire pointer vers l'appareil (« DNS rebinding »).
+  static bool hostAllowed(String? host) {
+    if (host == null || host.isEmpty) return true; // anciens clients HTTP/1.0
+    var h = host.toLowerCase();
+    if (h.startsWith('[')) return InternetAddress.tryParse(h.substring(1, h.indexOf(']') < 0 ? h.length : h.indexOf(']'))) != null;
+    final c = h.lastIndexOf(':');
+    if (c >= 0) h = h.substring(0, c);
+    return h == 'localhost' || h.endsWith('.local') || InternetAddress.tryParse(h) != null;
   }
 
   static bool _local(InternetAddress a) {
@@ -94,6 +115,9 @@ class AdminServer {
     final ip = rq.connectionInfo?.remoteAddress;
     try {
       if (ip == null || !_local(ip)) return await _send(rq, 403, {'error': 'réseau local uniquement'});
+      if (!hostAllowed(rq.headers.value(HttpHeaders.hostHeader))) {
+        return await _send(rq, 403, {'error': 'adresse non autorisée : utilisez l’adresse IP affichée par l’application'});
+      }
       final path = rq.uri.path;
       final q = rq.uri.queryParameters;
       if (rq.method == 'GET' && (path == '/' || path == '/index.html')) {
@@ -112,10 +136,13 @@ class AdminServer {
         try {
           code = '${(jsonDecode(utf8.decode(await _body(rq, 4096))) as Map)['pin'] ?? ''}';
         } catch (_) {}
-        if (code.length == pin.length && code == pin) {
+        if (pin.isNotEmpty && sameSecret(code, pin)) {
           _fails.remove(key);
           final r = Random.secure();
           final tok = base64Url.encode(List.generate(24, (_) => r.nextInt(256)));
+          final now = DateTime.now();
+          tokens.removeWhere((_, exp) => exp.isBefore(now)); // sessions expirées oubliées
+          _fails.removeWhere((_, f) => f.$2.isBefore(now.subtract(const Duration(hours: 1))));
           tokens[tok] = DateTime.now().add(const Duration(hours: 12));
           s.log('Connexion à l’administration depuis ${ip.address}');
           return await _send(rq, 200, {'token': tok});
@@ -164,7 +191,8 @@ class AdminServer {
     } catch (e) {
       s.log('Erreur ${rq.uri.path} : $e');
       try {
-        await _send(rq, 500, {'error': '$e'});
+        // détail dans le journal de l'application seulement (chemins de fichiers, adresses internes)
+        await _send(rq, 500, {'error': 'erreur interne (voir le journal de l’application)'});
       } catch (_) {}
     }
   }
@@ -225,7 +253,7 @@ class AdminServer {
           s.touch();
         case 'epg':
           final u = '${body['url'] ?? ''}'.trim();
-          if (u.isNotEmpty && !RegExp(r'^https?://', caseSensitive: false).hasMatch(u)) {
+          if (u.isNotEmpty && !httpSchemeRe.hasMatch(u)) {
             throw const FormatException("l'adresse du guide doit commencer par http:// ou https://");
           }
           if (u.isEmpty) {
@@ -308,7 +336,7 @@ class AdminServer {
   }
 
   List<Map<String, dynamic>> _channels(String group, String query, int limit, bool favsOnly) {
-    final terms = norm(query).split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    final terms = norm(query).split(whitespaceRe).where((e) => e.isNotEmpty).toList();
     final out = <Map<String, dynamic>>[];
     for (final it in s.byKind['live'] ?? const <Item>[]) {
       if (group.isNotEmpty && it.group != group) continue;
@@ -340,7 +368,7 @@ class AdminServer {
       };
     } else {
       final url = '${b['url'] ?? ''}'.trim();
-      if (!RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) {
+      if (!httpSchemeRe.hasMatch(url)) {
         throw const FormatException('le lien doit commencer par http:// ou https://');
       }
       final u = Uri.parse(url);

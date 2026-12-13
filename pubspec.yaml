@@ -1,5 +1,5 @@
 name: iptv_player
-description: "IPTV Player — TV, films et séries IPTV (M3U / Xtream) pour Android, Android TV et iPad. Conçu par Asvind."
+description: "IPTV Player — TV, films et séries IPTV (M3U / Xtream) pour Android, Android TV, iPad, Windows et Mac. Conçu par Asvind."
 publish_to: "none"
 version: 3.0.0+1
 
@@ -9,15 +9,18 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.13.0
   http: ^1.2.0
   shared_preferences: ^2.3.0
   path_provider: ^2.1.4
   url_launcher: ^6.3.0
-  file_picker: ^8.3.7
-  qr: ^3.0.1
+  file_picker: ^13.6.3
+  qr: ^4.0.1
   media_kit: ^1.1.11
-  media_kit_video: ^1.2.5
+  media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.5
+  window_manager: ^0.5.1
+  desktop_drop: ^0.8.0
 
 dev_dependencies:
   flutter_test:
@@ -29,7 +32,8 @@ flutter:
   assets:
     - assets/logo_dark.png
     - assets/logo_light.png
-    - windows/admin.html
+    - assets/admin.html
+    - assets/wallpapers/
 
 flutter_launcher_icons:
   android: true

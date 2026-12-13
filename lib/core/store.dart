@@ -21,11 +21,20 @@ import 'm3u.dart';
 import 'meta.dart';
 import 'models.dart';
 import 'net.dart';
+import 'playlist_import.dart';
 import 'text.dart';
+import 'updater.dart';
+import 'wallpaper.dart';
 import 'xtream.dart';
 
 const String kAppTitle = 'IPTV Player';
 const String kAppVersion = '3.0';
+
+/// Numéro de compilation (fourni par GitHub Actions), 0 pour une compilation locale.
+const int kAppBuild = int.fromEnvironment('APP_BUILD');
+
+/// Version complète, comme sur la page Releases : « 3.0.88 ».
+const String kAppFullVersion = kAppBuild > 0 ? '$kAppVersion.$kAppBuild' : kAppVersion;
 
 /// Clé TMDB intégrée (jaquettes, fonds, acteurs). Un secret GitHub TMDB_KEY, s'il existe, la remplace.
 const String _kTmdbDefault =
@@ -199,7 +208,7 @@ Future<RefreshOut> refreshWorker(Map<String, dynamic> a) async {
     patch['device'] = cl.deviceId;
   } else {
     final loc = '${src['url']}'.trim();
-    if (RegExp(r'^https?://', caseSensitive: false).hasMatch(loc)) {
+    if (httpSchemeRe.hasMatch(loc)) {
       // téléchargée directement dans un fichier (pas de double copie en mémoire), puis analysée
       final tmp = '$cachePath.m3u.tmp';
       try {
@@ -235,6 +244,9 @@ Prepared prepareLibrary((List<Item>, bool, Set<String>, bool) a) {
   final byKind = <String, List<Item>>{'live': [], 'movie': [], 'series': []};
   final byUrl = <String, Item>{};
   final titles = <String, Map<String, List<Item>>>{'movie': {}, 'series': {}};
+  // quelques centaines de catégories pour des dizaines de milliers d'éléments : nom lisible calculé une fois
+  final pretty = <String, String>{};
+  String prettyOf(String g) => pretty[g] ??= prettyGroup(g);
   for (final it in its) {
     byUrl[it.url] = it;
     if (it.kind == 'movie' || it.kind == 'series') {
@@ -244,12 +256,14 @@ Prepared prepareLibrary((List<Item>, bool, Set<String>, bool) a) {
       it.q = norm('${it.name} $t');
       final rv = double.tryParse(it.rating);
       it.ratingStr = (rv != null && rv > 0) ? (rv > 10 ? rv / 10 : rv).toStringAsFixed(1) : '';
-      it.sub = [it.year, prettyGroup(it.group)].where((e) => e.isNotEmpty).join(' · ');
+      final pg = prettyOf(it.group);
+      it.sub = it.year.isEmpty ? pg : (pg.isEmpty ? it.year : '${it.year} · $pg');
       titles[it.kind]!.putIfAbsent(titleKey(t), () => []).add(it);
     } else {
-      it.title = it.grouped ? displayName(it.name) : stripLeadTags(it.name);
+      // regroupée : nom affiché déjà calculé par groupVariants (displayName)
+      it.title = it.grouped ? (it.title.isNotEmpty ? it.title : displayName(it.name)) : stripLeadTags(it.name);
       it.q = norm('${it.name} ${it.title}');
-      it.sub = prettyGroup(it.group);
+      it.sub = prettyOf(it.group);
     }
     byKind.putIfAbsent(it.kind, () => []).add(it);
   }
@@ -315,7 +329,7 @@ class AppState extends ChangeNotifier {
   final Map<String, Map<String, dynamic>> guides = {};
   final Map<String, Future<void>> _guideLoading = {};
   AdminServer? admin;
-  Timer? _maintT; // ignore: unused_field
+  Timer? _maintT;
   /// Liste complète (avant catégories masquées et regroupement) : administration web.
   List<Item> get rawItems => _raw;
   Map<String, dynamic>? profile;
@@ -325,6 +339,7 @@ class AppState extends ChangeNotifier {
   final Map<String, List<Map<String, dynamic>>> _listMem = {};
   final Map<String, Future<List<Map<String, dynamic>>>> _listPending = {};
   late final DownloadManager downloads = DownloadManager(this);
+  late final Updater updater = Updater(this);
   final Map<String, Future<Map<String, dynamic>?>> _metaPending = {};
   Timer? _saveTimer;
 
@@ -361,10 +376,12 @@ class AppState extends ChangeNotifier {
       onResume: () => _session?.mark(open: true, page: currentPage),
       onDetach: () => _session?.mark(open: false, page: currentPage),
     );
+    String? saved;
     try {
-      final s = _prefs.getString('config');
-      if (s != null) cfg = Map<String, dynamic>.from(jsonDecode(s) as Map);
+      saved = _prefs.getString('config');
+      if (saved != null) cfg = Map<String, dynamic>.from(jsonDecode(saved) as Map);
     } catch (_) {}
+    final migrated = saved == null && Platform.isWindows && await _importOldWindows();
     cfg.putIfAbsent('sources', () => <dynamic>[]);
     cfg.putIfAbsent('tmdb_key', () => '');
     cfg.putIfAbsent('lang', () => 'fr-FR');
@@ -404,6 +421,7 @@ class AppState extends ChangeNotifier {
       unawaited(setSource(sid));
     }
     if (localSources.isNotEmpty) unawaited(loadLocal());
+    if (migrated) save(now: true);
   }
 
   // ------------------------------------------------------------ bibliothèque locale (Jellyfin), séparée de l'IPTV
@@ -666,6 +684,94 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Premier lancement sur Windows : reprend la configuration de l'ancienne version (sources, profils, favoris,
+  /// reprise de lecture, réglages), enregistrée dans %APPDATA%\\IPTVPlayer\\config.json. Les listes M3U
+  /// copiées par l'ancienne version sont recopiées ici, pour rester lisibles même après sa désinstallation.
+  Future<bool> _importOldWindows() async {
+    final appData = Platform.environment['APPDATA'];
+    if (appData == null || appData.isEmpty) return false;
+    return importOldConfig(File('$appData\\IPTVPlayer\\config.json'));
+  }
+
+  /// Reprend une configuration de l'ancienne version Windows. Renvoie vrai si elle a été reprise.
+  @visibleForTesting
+  Future<bool> importOldConfig(File f) async {
+    try {
+      if (!await f.exists()) return false;
+      final old = Map<String, dynamic>.from(jsonDecode(await f.readAsString()) as Map);
+      if (old['sources'] is! List) return false;
+      final srcs = <Map<String, dynamic>>[];
+      for (final x in old['sources'] as List) {
+        if (x is! Map) continue;
+        final src = Map<String, dynamic>.from(x);
+        final loc = '${src['url'] ?? ''}';
+        if (src['type'] == 'm3u' && loc.isNotEmpty && !httpSchemeRe.hasMatch(loc)) {
+          // liste copiée par l'ancienne version : recopiée dans le dossier de cette application
+          try {
+            src['url'] = await savePlaylist(_dir, '${src['id']}', await File(loc).readAsBytes());
+          } catch (_) {}
+        }
+        srcs.add(src);
+      }
+      old
+        ..['sources'] = srcs
+        ..remove('stream_stats')
+        ..remove('admin');
+      cfg = old;
+      log('Configuration reprise de l’ancienne version Windows : ${srcs.length} source(s)');
+      return true;
+    } catch (e) {
+      log('Ancienne configuration Windows illisible : $e');
+      return false;
+    }
+  }
+
+  /// Image personnelle de fond d'écran (chemin complet), ou vide.
+  String get customWallpaper {
+    final f = '${cfg['wallpaper_file'] ?? ''}';
+    return f.isEmpty ? '' : '${_dir.path}/wallpaper/$f';
+  }
+
+  /// Fond d'écran choisi : code d'un fond intégré, 'custom', ou 'none'.
+  String get wallpaper {
+    final w = '${pset['wallpaper'] ?? 'none'}';
+    if (w == 'custom') return customWallpaper.isNotEmpty ? w : 'none';
+    return isBuiltinWallpaper(w) ? w : 'none';
+  }
+
+  /// Image personnelle (glissée sur la fenêtre ou choisie) : copiée dans l'application et choisie aussitôt.
+  Future<void> setCustomWallpaper(List<int> bytes, String name) async {
+    if (bytes.isEmpty || bytes.length > 40 * 1024 * 1024) throw const FormatException('image trop lourde ou vide');
+    final d = Directory('${_dir.path}/wallpaper');
+    await d.create(recursive: true);
+    final ext = (wallpaperFileRe.firstMatch(name)?.group(1) ?? 'jpg').toLowerCase();
+    // nom nouveau à chaque fois : l'ancienne image n'est pas reprise du cache d'images
+    final file = 'perso-${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await File('${d.path}/$file').writeAsBytes(bytes, flush: true);
+    final old = '${cfg['wallpaper_file'] ?? ''}';
+    cfg['wallpaper_file'] = file;
+    if (old.isNotEmpty && old != file) {
+      try {
+        await File('${d.path}/$old').delete();
+      } catch (_) {}
+    }
+    setSetting('wallpaper', 'custom');
+    log("Fond d'écran personnel : $name");
+  }
+
+  /// Liste M3U déposée sur la fenêtre ou ouverte avec l'application (ordinateur). Renvoie le nom de la source.
+  Future<String> importPlaylistFile(String path) async {
+    final f = File(path);
+    final bytes = await f.readAsBytes();
+    final id = newId();
+    final file = await savePlaylist(_dir, id, bytes);
+    final base = f.uri.pathSegments.isEmpty ? 'Ma liste' : Uri.decodeComponent(f.uri.pathSegments.last);
+    final name = base.replaceAll(RegExp(r'\.(m3u8?|txt)$', caseSensitive: false), '');
+    addSource({'id': id, 'type': 'm3u', 'name': name.isEmpty ? 'Ma liste' : name, 'url': file, 'file': base});
+    log('Liste ajoutée depuis un fichier : $base');
+    return name;
+  }
+
   void addSource(Map<String, dynamic> src) {
     sources.add(Map<String, dynamic>.of(src));
     save();
@@ -801,7 +907,7 @@ class AppState extends ChangeNotifier {
   /// Recherche par mots du titre et/ou par année (« 2024 », « dune 2021 »).
   /// [local] : dans Jellyfin au lieu de la liste IPTV.
   List<Item> search(String query, String kind, {int limit = 80, bool local = false}) {
-    final terms = norm(query).split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    final terms = norm(query).split(whitespaceRe).where((e) => e.isNotEmpty).toList();
     if (terms.isEmpty) return [];
     final years = terms.where(_yearRe.hasMatch).toList();
     final words = terms.where((t) => !_yearRe.hasMatch(t)).toList();
@@ -1234,12 +1340,43 @@ class AppState extends ChangeNotifier {
     if (appLog.length > 400) appLog.removeRange(0, appLog.length - 400);
     try {
       final j = File('${_dir.path}/journal.log');
-      if (j.existsSync() && j.lengthSync() > 300000) {
-        j.writeAsStringSync('${appLog.join('\n')}\n');
+      // taille du journal suivie en mémoire : un seul accès disque par ligne (avant : trois)
+      _logBytes ??= j.existsSync() ? j.lengthSync() : 0;
+      if (_logBytes! > 300000) {
+        final all = '${appLog.join('\n')}\n';
+        j.writeAsStringSync(all);
+        _logBytes = utf8.encode(all).length;
       } else {
-        j.writeAsStringSync('$line\n', mode: FileMode.append);
+        final add = '$line\n';
+        j.writeAsStringSync(add, mode: FileMode.append);
+        _logBytes = _logBytes! + utf8.encode(add).length;
       }
-    } catch (_) {}
+    } catch (_) {
+      _logBytes = null;
+    }
+  }
+
+  int? _logBytes;
+
+  /// Arrête les minuteries, l'écoute du cycle de vie et l'administration web (fin de l'application, tests).
+  bool _disposed = false;
+
+  /// Une tâche de fond (actualisation, reconstruction) qui se termine après l'arrêt ne notifie plus personne.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _maintT?.cancel();
+    _idleT?.cancel();
+    if (_saveTimer?.isActive ?? false) save(now: true); // enregistrement en attente : fait tout de suite
+    _life?.dispose();
+    unawaited(admin?.stop());
+    super.dispose();
   }
 
   /// Page affichée (notée pour savoir où une éventuelle fermeture inattendue s'est produite).

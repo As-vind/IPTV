@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../core/imgcache.dart';
@@ -77,7 +77,8 @@ class _NetImgState extends State<NetImg> {
         ? (widget.alt?.call() ?? _ph())
         : Image(
             key: ValueKey('$url#$_try'),
-            image: ResizeImage.resizeIfNeeded(widget.cacheWidth ?? 500, null, DiskImage(url)),
+            image: ResizeImage.resizeIfNeeded(
+                widget.cacheWidth ?? 500, null, DiskImage(fitTmdb(url, widget.cacheWidth ?? 500))),
             fit: widget.fit,
             alignment: widget.alignment,
             gaplessPlayback: true,
@@ -85,7 +86,18 @@ class _NetImgState extends State<NetImg> {
               _failed(err);
               return widget.alt?.call() ?? _ph();
             },
-            loadingBuilder: (c, child, p) => p == null ? child : _ph());
+            // déjà en mémoire : affichée tout de suite ; sinon fondu court depuis l'emplacement (pas de « saut »)
+            frameBuilder: (c, child, frame, sync) {
+              if (sync) return child;
+              if (frame == null) return _ph();
+              return TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: 1),
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                child: child,
+                builder: (_, o, ch) => Opacity(opacity: o, child: ch),
+              );
+            });
     if (widget.circle) return ClipOval(child: img);
     return ClipRRect(borderRadius: BorderRadius.circular(widget.radius), child: img);
   }
@@ -531,7 +543,7 @@ class Section extends StatelessWidget {
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       Flexible(
                         child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 19 * uiScale(context), fontWeight: FontWeight.w700, color: Colors.white)),
+                            style: TextStyle(fontSize: 19 * uiScale(context), fontWeight: FontWeight.w700, color: kInk)),
                       ),
                       if (onMore != null) Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.chevron_right, color: kAccent)),
                     ]),

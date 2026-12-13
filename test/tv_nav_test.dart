@@ -1,6 +1,6 @@
 // Navigation à la télécommande (écran TV 960 × 540) : le clavier ne s'ouvre jamais tout seul,
 // les flèches parcourent tous les champs sans blocage, OK ouvre la saisie, OK / Retour la ferment.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iptv_player/core/playlist_import.dart';

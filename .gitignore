@@ -2,6 +2,9 @@
 /android/
 /ios/
 /build/
+/windows/
+/macos/
+/linux/
 .dart_tool/
 .packages
 .flutter-plugins
@@ -9,5 +12,3 @@
 pubspec.lock
 *.iml
 .idea/
-__pycache__/
-*.pyc
