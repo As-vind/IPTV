@@ -3,7 +3,7 @@
 // - la touche OK ouvre la saisie dans un panneau en haut de l'écran, toujours au-dessus du clavier ;
 // - OK / « Terminé » valide, Retour annule ; le clavier se ferme et le focus revient sur le champ ;
 // - au doigt (téléphone, tablette), un appui sur le champ permet d'écrire directement.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'theme.dart';

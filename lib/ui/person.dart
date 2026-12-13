@@ -1,5 +1,5 @@
 // Fiche acteur : photo, biographie, filmographie, titres disponibles dans la liste.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
 import '../core/text.dart';

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/meta.dart';
@@ -516,7 +516,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Paramètres')),
       // toute la page reste construite : la télécommande peut toujours descendre vers les réglages suivants
-      body: ListView(cacheExtent: 6000, padding: EdgeInsets.fromLTRB(pad, 0, pad, 50), children: [
+      body: ListView(scrollCacheExtent: const ScrollCacheExtent.pixels(6000), padding: EdgeInsets.fromLTRB(pad, 0, pad, 50), children: [
         _h('Sources'),
         for (final src in s.sources)
           Card(

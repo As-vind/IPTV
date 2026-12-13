@@ -1,7 +1,7 @@
 // Recherche : champ en haut, « Les plus recherchés » (TMDB) puis résultats (chaînes, films, séries, acteurs).
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/meta.dart';
 import '../core/models.dart';

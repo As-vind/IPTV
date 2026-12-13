@@ -1258,8 +1258,18 @@ class AppState extends ChangeNotifier {
   int? _logBytes;
 
   /// Arrête les minuteries, l'écoute du cycle de vie et l'administration web (fin de l'application, tests).
+  bool _disposed = false;
+
+  /// Une tâche de fond (actualisation, reconstruction) qui se termine après l'arrêt ne notifie plus personne.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     _maintT?.cancel();
     _idleT?.cancel();
     if (_saveTimer?.isActive ?? false) save(now: true); // enregistrement en attente : fait tout de suite
