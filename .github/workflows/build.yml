@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publier:
+        description: "Publier dans Releases même hors de main"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -304,8 +309,8 @@ jobs:
   publication:
     name: Publication
     needs: [android, ios, android-store, ios-store, desktop-windows, desktop-macos]
-    # publication seulement depuis main (une compilation lancée à la main sur une autre branche ne publie rien)
-    if: always() && needs.android.result == 'success' && github.ref == 'refs/heads/main'
+    # publication depuis main ; ailleurs seulement si « publier » est coché au lancement manuel
+    if: always() && needs.android.result == 'success' && (github.ref == 'refs/heads/main' || inputs.publier)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
