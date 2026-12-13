@@ -3,13 +3,68 @@ import 'countries.dart';
 import 'models.dart';
 import 'text.dart';
 
-final RegExp _attrRe = RegExp(r'([A-Za-z0-9_\-]+)\s*=\s*"([^"]*)"');
+
+bool _isKeyChar(int c) =>
+    (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x5F || c == 0x2D;
+
+// espaces reconnus par \s dans une expression régulière Dart
+bool _isSpace(int c) =>
+    c == 0x20 || (c >= 0x09 && c <= 0x0D) || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
+    c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF;
+
+/// Lit les attributs `clé="valeur"` d'une ligne #EXTINF (clés en minuscules dans [attrs]) et renvoie la ligne
+/// sans eux. Même résultat que l'expression `([A-Za-z0-9_\-]+)\s*=\s*"([^"]*)"`, en un seul passage
+/// (l'expression régulière représentait l'essentiel du temps de lecture d'une grande liste).
+String parseExtinfAttrs(String body, Map<String, String> attrs) {
+  final n = body.length;
+  StringBuffer? rest;
+  var copied = 0; // texte déjà recopié dans rest
+  var i = 0;
+  while (i < n) {
+    if (!_isKeyChar(body.codeUnitAt(i))) {
+      i++;
+      continue;
+    }
+    final ks = i;
+    var e = i + 1;
+    while (e < n && _isKeyChar(body.codeUnitAt(e))) {
+      e++;
+    }
+    var j = e;
+    while (j < n && _isSpace(body.codeUnitAt(j))) {
+      j++;
+    }
+    if (j < n && body.codeUnitAt(j) == 0x3D) {
+      j++;
+      while (j < n && _isSpace(body.codeUnitAt(j))) {
+        j++;
+      }
+      if (j < n && body.codeUnitAt(j) == 0x22) {
+        final close = body.indexOf('"', j + 1);
+        if (close >= 0) {
+          attrs[body.substring(ks, e).toLowerCase()] = body.substring(j + 1, close);
+          (rest ??= StringBuffer()).write(body.substring(copied, ks));
+          copied = close + 1;
+          i = close + 1;
+          continue;
+        }
+      }
+    }
+    // aucune position de ce mot ne peut commencer un attribut : on passe au suivant
+    i = e;
+  }
+  if (rest == null) return body;
+  rest.write(body.substring(copied));
+  return rest.toString();
+}
 final RegExp _epRe = RegExp(r'^(.*?)[\s._\-|:]*\bS(\d{1,2})[\s._\-]*E(\d{1,4})\b(.*)$', caseSensitive: false);
+
+final RegExp _videoExtRe = RegExp(r'\.(mkv|mp4|avi|mov|wmv)(\?|$)');
 
 String guessKind(String url) {
   final u = url.toLowerCase();
   if (u.contains('/series/')) return 'series';
-  if (u.contains('/movie/') || u.contains('/vod/') || RegExp(r'\.(mkv|mp4|avi|mov|wmv)(\?|$)').hasMatch(u)) {
+  if (u.contains('/movie/') || u.contains('/vod/') || _videoExtRe.hasMatch(u)) {
     return 'movie';
   }
   return 'live';
@@ -40,10 +95,7 @@ List<Item> parseM3u(String text) {
       final idx = line.indexOf(':');
       final body = idx >= 0 ? line.substring(idx + 1) : '';
       final attrs = <String, String>{};
-      for (final m in _attrRe.allMatches(body)) {
-        attrs[m.group(1)!.toLowerCase()] = m.group(2)!;
-      }
-      final rest = body.replaceAll(_attrRe, '');
+      final rest = parseExtinfAttrs(body, attrs);
       final ci = rest.indexOf(',');
       final name = ci >= 0 ? rest.substring(ci + 1).trim() : '';
       cur = {

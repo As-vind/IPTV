@@ -45,7 +45,7 @@ class _BrowseViewState extends State<BrowseView> {
     if (_country != '*') res = res.where((i) => i.country == _country).toList();
     if (_group != '*') res = res.where((i) => i.group == _group).toList();
     if (_q.isNotEmpty) {
-      final terms = norm(_q).split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+      final terms = norm(_q).split(whitespaceRe).where((e) => e.isNotEmpty).toList();
       res = res.where((i) => terms.every(i.q.contains)).toList();
     }
     if (_sort == 1) {

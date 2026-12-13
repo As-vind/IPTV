@@ -62,10 +62,18 @@ class DiskImage extends ImageProvider<DiskImage> {
   /// pour que la navigation soit fluide dès l'ouverture d'une page.
   static Future<int> prefetch(Iterable<String> urls, {int parallel = 4, int max = 1500}) async {
     if (dir.isEmpty) return 0;
+    // une seule lecture du dossier au lieu d'un accès disque par pochette
+    final have = <String>{};
+    try {
+      await for (final e in Directory(dir).list(followLinks: false)) {
+        have.add(e.uri.pathSegments.last);
+      }
+    } catch (_) {}
     final todo = <String>[];
+    final seen = <String>{};
     for (final u in urls) {
       if (todo.length >= max) break;
-      if (u.startsWith('http') && !await File('$dir/${fnv(u)}.img').exists()) todo.add(u);
+      if (u.startsWith('http') && seen.add(u) && !have.contains('${fnv(u)}.img')) todo.add(u);
     }
     if (todo.isEmpty) return 0;
     await Directory(dir).create(recursive: true);

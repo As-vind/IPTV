@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'models.dart';
 import 'net.dart';
+import 'text.dart';
 
 class XtreamClient {
   late final String base;
@@ -15,7 +16,7 @@ class XtreamClient {
     while (s.endsWith('/')) {
       s = s.substring(0, s.length - 1);
     }
-    if (!RegExp(r'^https?://', caseSensitive: false).hasMatch(s)) s = 'http://$s';
+    if (!httpSchemeRe.hasMatch(s)) s = 'http://$s';
     s = s.replaceFirst(RegExp(r'/(player_api|get)\.php.*$', caseSensitive: false), '');
     base = s;
   }

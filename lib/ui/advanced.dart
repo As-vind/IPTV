@@ -11,6 +11,7 @@ import 'package:qr/qr.dart';
 import '../core/channels.dart';
 import '../core/models.dart';
 import '../core/store.dart';
+import '../core/text.dart';
 import 'scope.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -336,7 +337,7 @@ Future<void> editGuide(BuildContext context, Map<String, dynamic> src) async {
     ),
   );
   if (url == null) return;
-  if (url.isNotEmpty && !RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) {
+  if (url.isNotEmpty && !httpSchemeRe.hasMatch(url)) {
     if (context.mounted) toast(context, "L'adresse doit commencer par http:// ou https://");
     return;
   }
