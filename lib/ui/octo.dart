@@ -446,7 +446,7 @@ class OctoCard extends StatelessWidget {
           SizedBox(width: sz.width, height: sz.height, child: NetImg(d.image, fallbackText: d.title, circle: true, cacheWidth: 300)),
           const SizedBox(height: 8),
           Text(d.title, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13 * f, color: Colors.white)),
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13 * f, color: kInk)),
         ]);
       case CardStyle.wide:
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -499,7 +499,7 @@ class OctoCard extends StatelessWidget {
           ),
           const SizedBox(height: 7),
           Text(d.title, maxLines: 2, overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 13 * f, color: Colors.white, height: 1.2)),
+              style: TextStyle(fontSize: 13 * f, color: kInk, height: 1.2)),
         ]);
     }
   }
@@ -530,7 +530,7 @@ class OctoRow extends StatelessWidget {
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(
                   child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: (u.phone ? 19 : 23) * clampK(k, .85, 1.3), fontWeight: FontWeight.w800, color: Colors.white)),
+                      style: TextStyle(fontSize: (u.phone ? 19 : 23) * clampK(k, .85, 1.3), fontWeight: FontWeight.w800, color: kInk)),
                 ),
                 if (onMore != null) Padding(padding: EdgeInsets.only(left: 4, top: 2), child: Icon(Icons.chevron_right, color: kMuted)),
               ]),

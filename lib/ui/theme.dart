@@ -36,12 +36,22 @@ class Pal {
     sel: Color(0xFF2B4168), ph1: Color(0xFFE6E9EF), ph2: Color(0xFFD6DBE4), phText: Color(0xFF8A93A5),
     heroFade: Color(0xFF0E1526), field: Color(0xFFFFFFFF), accent: Color(0xFF3D5A88), blue: Color(0xFF2B4168),
   );
+
+  /// Papier : blanc cassé chaud, encre presque noire, rouge brique (interface « Magazine »).
+  static const paper = Pal(
+    light: true, bg: Color(0xFFF6F3EE), bar: Color(0xFFF6F3EE), sideTop: Color(0xFF2A2520), sideBottom: Color(0xFF1A1714),
+    card: Color(0xFFFFFFFF), card2: Color(0xFFEDE8E0), border: Color(0xFFD6CFC4), border2: Color(0xFFB5AC9E),
+    text: Color(0xFF1A1714), ink: Color(0xFF1A1714), muted: Color(0xFF5C564E), soft: Color(0xFF4A443D),
+    panel: Color(0xFFFFFFFF), surf: Color(0xFFFFFFFF), hi: Color(0xFFE6DFD4), focus: Color(0xFF1A1714),
+    sel: Color(0xFFA3241B), ph1: Color(0xFFE9E3D9), ph2: Color(0xFFDAD2C5), phText: Color(0xFF8C8478),
+    heroFade: Color(0xFF1A1714), field: Color(0xFFFFFFFF), accent: Color(0xFFA3241B), blue: Color(0xFF1A1714),
+  );
 }
 
 Pal _pal = Pal.dark;
 
-/// Active la palette sombre ou claire (appelé avant de reconstruire l'interface).
-void setPalette(bool light) => _pal = light ? Pal.lightPal : Pal.dark;
+/// Active la palette sombre, claire ou papier (appelé avant de reconstruire l'interface).
+void setPalette(bool light, {bool paper = false}) => _pal = paper ? Pal.paper : (light ? Pal.lightPal : Pal.dark);
 
 bool get kLight => _pal.light;
 Color get kBg => _pal.bg;
@@ -69,8 +79,9 @@ Color get kField => _pal.field;
 Color get kAccent => _pal.accent; // bleu vif en sombre, bleu nuit doux en clair
 Color get kBlue => _pal.blue;
 
-ThemeData buildTheme({bool light = false}) {
-  setPalette(light);
+ThemeData buildTheme({bool light = false, bool paper = false}) {
+  if (paper) light = true;
+  setPalette(light, paper: paper);
   final p = _pal;
   final base = ThemeData(
     brightness: light ? Brightness.light : Brightness.dark,
