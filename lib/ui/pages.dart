@@ -15,6 +15,7 @@ import 'octo.dart';
 import 'scope.dart';
 import 'search.dart';
 import 'settings.dart';
+import 'styles.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -356,6 +357,8 @@ class _HomePageState extends State<HomePage> {
       ]);
     }
     if (s.items.isEmpty) return const _Loading();
+    final style = uiStyleOf(s);
+    if (style != UiStyle.classic) return StyledPage(kind: null, style: style);
     _prepare(s);
     final news = [...s.recent('movie', 8), ...s.recent('series', 6)]..sort((a, b) => b.addedInt.compareTo(a.addedInt));
     return ListView(
@@ -433,6 +436,8 @@ class _MediaPageState extends State<MediaPage> {
         ),
       ]);
     }
+    final style = uiStyleOf(s);
+    if (style != UiStyle.classic) return StyledPage(key: ValueKey('styled-$kind'), kind: kind, style: style);
     _prepare(s);
     final subKind = kind == 'series' ? 'Séries' : 'Films';
     final tk = kind == 'movie' ? 'movie' : 'tv';

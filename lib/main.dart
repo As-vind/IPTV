@@ -56,6 +56,9 @@ class IptvApp extends StatefulWidget {
     return false;
   }
 
+  /// L'interface « Magazine » a sa propre palette claire, couleur papier.
+  static bool wantsPaper(AppState s) => '${s.pset['ui_style'] ?? 'classic'}' == 'magazine';
+
   @override
   State<IptvApp> createState() => _IptvAppState();
 }
@@ -64,12 +67,13 @@ class IptvApp extends StatefulWidget {
 /// sinon tout l'écran se redessine sans arrêt et la navigation à la télécommande devient lourde).
 class _IptvAppState extends State<IptvApp> {
   late bool _light;
+  late bool _paper;
   late ThemeData _theme;
 
   @override
   void initState() {
     super.initState();
-    _apply(IptvApp.wantsLight(widget.state));
+    _apply(IptvApp.wantsLight(widget.state), IptvApp.wantsPaper(widget.state));
     widget.state.addListener(_onState);
   }
 
@@ -79,9 +83,10 @@ class _IptvAppState extends State<IptvApp> {
     super.dispose();
   }
 
-  void _apply(bool light) {
-    _light = light;
-    _theme = buildTheme(light: light); // active aussi la palette (setPalette)
+  void _apply(bool light, bool paper) {
+    _paper = paper;
+    _light = light || paper;
+    _theme = buildTheme(light: light, paper: paper); // active aussi la palette (setPalette)
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
@@ -91,8 +96,8 @@ class _IptvAppState extends State<IptvApp> {
   }
 
   void _onState() {
-    final l = IptvApp.wantsLight(widget.state);
-    if (l != _light) setState(() => _apply(l));
+    final l = IptvApp.wantsLight(widget.state), p = IptvApp.wantsPaper(widget.state);
+    if ((l || p) != _light || p != _paper) setState(() => _apply(l, p));
   }
 
   @override
@@ -105,7 +110,7 @@ class _IptvAppState extends State<IptvApp> {
           SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
         },
         child: MaterialApp(
-          key: ValueKey(_light),
+          key: ValueKey('$_light-$_paper'),
           title: kAppTitle,
           debugShowCheckedModeBanner: false,
           theme: _theme,

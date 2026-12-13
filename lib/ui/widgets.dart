@@ -531,7 +531,7 @@ class Section extends StatelessWidget {
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       Flexible(
                         child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 19 * uiScale(context), fontWeight: FontWeight.w700, color: Colors.white)),
+                            style: TextStyle(fontSize: 19 * uiScale(context), fontWeight: FontWeight.w700, color: kInk)),
                       ),
                       if (onMore != null) Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.chevron_right, color: kAccent)),
                     ]),

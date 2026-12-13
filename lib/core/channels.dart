@@ -438,6 +438,12 @@ const List<Setting> kSettings = [
     ('tv', 'Télévision'),
     ('projector', 'Vidéoprojecteur'),
   ]),
+  Setting('Affichage', 'ui_style', 'Interface', 'choice', 'classic', choices: [
+    ('classic', 'Classique (menu latéral et rangées)'),
+    ('mosaic', 'Mosaïque (grille d\'affiches et fiche à droite)'),
+    ('immersive', 'Plein écran (grande image et affiches en bas)'),
+    ('magazine', 'Magazine (clair, façon journal)'),
+  ]),
   Setting('Affichage', 'ui_theme', 'Thème', 'choice', 'dark', choices: [
     ('dark', 'Sombre'),
     ('light', 'Clair (blanc et bleu)'),
