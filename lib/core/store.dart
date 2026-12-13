@@ -23,6 +23,7 @@ import 'models.dart';
 import 'net.dart';
 import 'playlist_import.dart';
 import 'text.dart';
+import 'wallpaper.dart';
 import 'xtream.dart';
 
 const String kAppTitle = 'IPTV Player';
@@ -715,6 +716,39 @@ class AppState extends ChangeNotifier {
       log('Ancienne configuration Windows illisible : $e');
       return false;
     }
+  }
+
+  /// Image personnelle de fond d'écran (chemin complet), ou vide.
+  String get customWallpaper {
+    final f = '${cfg['wallpaper_file'] ?? ''}';
+    return f.isEmpty ? '' : '${_dir.path}/wallpaper/$f';
+  }
+
+  /// Fond d'écran choisi : code d'un fond intégré, 'custom', ou 'none'.
+  String get wallpaper {
+    final w = '${pset['wallpaper'] ?? 'none'}';
+    if (w == 'custom') return customWallpaper.isNotEmpty ? w : 'none';
+    return isBuiltinWallpaper(w) ? w : 'none';
+  }
+
+  /// Image personnelle (glissée sur la fenêtre ou choisie) : copiée dans l'application et choisie aussitôt.
+  Future<void> setCustomWallpaper(List<int> bytes, String name) async {
+    if (bytes.isEmpty || bytes.length > 40 * 1024 * 1024) throw const FormatException('image trop lourde ou vide');
+    final d = Directory('${_dir.path}/wallpaper');
+    await d.create(recursive: true);
+    final ext = (wallpaperFileRe.firstMatch(name)?.group(1) ?? 'jpg').toLowerCase();
+    // nom nouveau à chaque fois : l'ancienne image n'est pas reprise du cache d'images
+    final file = 'perso-${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await File('${d.path}/$file').writeAsBytes(bytes, flush: true);
+    final old = '${cfg['wallpaper_file'] ?? ''}';
+    cfg['wallpaper_file'] = file;
+    if (old.isNotEmpty && old != file) {
+      try {
+        await File('${d.path}/$old').delete();
+      } catch (_) {}
+    }
+    setSetting('wallpaper', 'custom');
+    log("Fond d'écran personnel : $name");
   }
 
   /// Liste M3U déposée sur la fenêtre ou ouverte avec l'application (ordinateur). Renvoie le nom de la source.

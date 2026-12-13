@@ -12,11 +12,13 @@ import 'package:media_kit/media_kit.dart';
 import 'core/desktop.dart';
 import 'core/net.dart';
 import 'core/store.dart';
+import 'core/wallpaper.dart';
 import 'ui/layout.dart';
 import 'ui/profiles.dart';
 import 'ui/scope.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
+import 'ui/wallpaper.dart';
 
 /// Messages courts affichés hors de tout écran (listes déposées ou ouvertes avec l'application).
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -96,7 +98,18 @@ class IptvApp extends StatefulWidget {
 class _IptvAppState extends State<IptvApp> {
   late bool _light;
   late bool _paper;
+  double? _veil;
+  String _wall = '';
   late ThemeData _theme;
+
+  String _wallKey() => '${widget.state.wallpaper}|${widget.state.cfg['wallpaper_file'] ?? ''}';
+
+  /// Opacité du voile des pages quand un fond d'écran est choisi (null = pas de fond d'écran).
+  double? _wantsVeil() {
+    final s = widget.state;
+    if (s.wallpaper == 'none') return null;
+    return (((s.pset['wallpaper_dim'] as num?) ?? 55) / 100).clamp(0.0, 0.9).toDouble();
+  }
 
   @override
   void initState() {
@@ -114,7 +127,9 @@ class _IptvAppState extends State<IptvApp> {
   void _apply(bool light, bool paper) {
     _paper = paper;
     _light = light || paper;
-    _theme = buildTheme(light: light, paper: paper); // active aussi la palette (setPalette)
+    _veil = _wantsVeil();
+    _wall = _wallKey();
+    _theme = buildTheme(light: light, paper: paper, veil: _veil); // active aussi la palette (setPalette)
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
@@ -125,7 +140,11 @@ class _IptvAppState extends State<IptvApp> {
 
   void _onState() {
     final l = IptvApp.wantsLight(widget.state), p = IptvApp.wantsPaper(widget.state);
-    if ((l || p) != _light || p != _paper) setState(() => _apply(l, p));
+    if ((l || p) != _light || p != _paper || _wantsVeil() != _veil) {
+      setState(() => _apply(l, p));
+    } else if (_wallKey() != _wall) {
+      setState(() => _wall = _wallKey()); // autre fond, ou image personnelle remplacée
+    }
   }
 
   @override
@@ -145,7 +164,14 @@ class _IptvAppState extends State<IptvApp> {
           themeAnimationDuration: Duration.zero,
           scaffoldMessengerKey: messengerKey,
           builder: (context, child) {
-            final ui = UiScale(child: child ?? const SizedBox());
+            Widget ui = UiScale(child: child ?? const SizedBox());
+            if (_veil != null) {
+              ui = Stack(fit: StackFit.expand, children: [
+                ColoredBox(color: kLight ? Colors.white : Colors.black),
+                WallpaperLayer(state: widget.state),
+                ui,
+              ]);
+            }
             return isDesktop ? PlaylistDrop(state: widget.state, child: ui) : ui;
           },
           home: const RootGate(),
@@ -213,9 +239,21 @@ class _PlaylistDropState extends State<PlaylistDrop> {
       onDragDone: (d) {
         setState(() => _over = false);
         final paths = [for (final f in d.files) f.path];
+        final img = paths.where(wallpaperFileRe.hasMatch).toList();
+        if (img.isNotEmpty) {
+          // une image glissée devient le fond d'écran, choisie aussitôt
+          unawaited(() async {
+            try {
+              await widget.state.setCustomWallpaper(await File(img.first).readAsBytes(), img.first);
+              _say("Fond d'écran appliqué ✓ (Paramètres → Affichage pour en changer)");
+            } catch (e) {
+              _say('Image impossible à utiliser : $e');
+            }
+          }());
+        }
         final ok = paths.where(playlistFileRe.hasMatch).toList();
         if (ok.isEmpty) {
-          _say('Déposez un fichier de liste .m3u, .m3u8 ou .txt');
+          if (img.isEmpty) _say('Déposez une liste .m3u / .m3u8 / .txt, ou une image pour le fond d’écran');
           return;
         }
         unawaited(importPlaylistFiles(widget.state, ok));
@@ -230,7 +268,7 @@ class _PlaylistDropState extends State<PlaylistDrop> {
               child: const Column(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.playlist_add, size: 72, color: Colors.white),
                 SizedBox(height: 12),
-                Text('Déposez la liste M3U pour l’ajouter',
+                Text('Déposez une liste M3U, ou une image pour le fond d’écran',
                     style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
               ]),
             ),

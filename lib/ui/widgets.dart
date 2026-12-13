@@ -77,7 +77,8 @@ class _NetImgState extends State<NetImg> {
         ? (widget.alt?.call() ?? _ph())
         : Image(
             key: ValueKey('$url#$_try'),
-            image: ResizeImage.resizeIfNeeded(widget.cacheWidth ?? 500, null, DiskImage(url)),
+            image: ResizeImage.resizeIfNeeded(
+                widget.cacheWidth ?? 500, null, DiskImage(fitTmdb(url, widget.cacheWidth ?? 500))),
             fit: widget.fit,
             alignment: widget.alignment,
             gaplessPlayback: true,
@@ -85,7 +86,18 @@ class _NetImgState extends State<NetImg> {
               _failed(err);
               return widget.alt?.call() ?? _ph();
             },
-            loadingBuilder: (c, child, p) => p == null ? child : _ph());
+            // déjà en mémoire : affichée tout de suite ; sinon fondu court depuis l'emplacement (pas de « saut »)
+            frameBuilder: (c, child, frame, sync) {
+              if (sync) return child;
+              if (frame == null) return _ph();
+              return TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: 1),
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                child: child,
+                builder: (_, o, ch) => Opacity(opacity: o, child: ch),
+              );
+            });
     if (widget.circle) return ClipOval(child: img);
     return ClipRRect(borderRadius: BorderRadius.circular(widget.radius), child: img);
   }

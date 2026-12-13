@@ -187,4 +187,23 @@ void main() {
     expect(File(url).readAsStringSync(), _m3u);
     expect(await s.importOldConfig(File('${dir.path}/absent.json')), isFalse);
   });
+
+  test('fond d’écran : intégré, image personnelle, retour au thème', () async {
+    final s = await started();
+    expect(s.wallpaper, 'none');
+    s.setSetting('wallpaper', 'nuit');
+    expect(s.wallpaper, 'nuit');
+    await s.setCustomWallpaper([1, 2, 3, 4], 'vacances.PNG');
+    expect(s.wallpaper, 'custom');
+    final first = s.customWallpaper;
+    expect(first, endsWith('.png'));
+    expect(File(first).existsSync(), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await s.setCustomWallpaper([5, 6], 'plage.jpg');
+    expect(File(first).existsSync(), isFalse, reason: 'l’ancienne image est supprimée');
+    expect(File(s.customWallpaper).readAsBytesSync(), [5, 6]);
+    expect(() => s.setSetting('wallpaper', 'inconnu'), throwsFormatException);
+    s.setSetting('wallpaper', 'none');
+    expect(s.wallpaper, 'none');
+  });
 }

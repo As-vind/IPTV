@@ -50,8 +50,28 @@ class Pal {
 
 Pal _pal = Pal.dark;
 
+/// Fond d'écran actif : le fond des pages devient un voile translucide de la couleur du thème,
+/// posé sur l'image ([veil] = opacité du voile, de 0 à 1).
+Pal _veiled(Pal p, double veil) {
+  final a = veil.clamp(0.0, 1.0);
+  return Pal(
+    light: p.light, bg: p.bg.withValues(alpha: a), bar: p.bar.withValues(alpha: (a + .25).clamp(0.0, 1.0)),
+    sideTop: p.sideTop.withValues(alpha: (a + .3).clamp(0.0, 1.0)), sideBottom: p.sideBottom.withValues(alpha: (a + .3).clamp(0.0, 1.0)),
+    card: p.card, card2: p.card2, border: p.border, border2: p.border2, text: p.text, ink: p.ink, muted: p.muted, soft: p.soft,
+    panel: p.panel, surf: p.surf, hi: p.hi, focus: p.focus, sel: p.sel, ph1: p.ph1, ph2: p.ph2, phText: p.phText,
+    heroFade: p.heroFade.withValues(alpha: a), field: p.field, accent: p.accent, blue: p.blue,
+  );
+}
+
 /// Active la palette sombre, claire ou papier (appelé avant de reconstruire l'interface).
-void setPalette(bool light, {bool paper = false}) => _pal = paper ? Pal.paper : (light ? Pal.lightPal : Pal.dark);
+/// [veil] : opacité du fond des pages quand un fond d'écran est affiché (null = pas de fond d'écran).
+void setPalette(bool light, {bool paper = false, double? veil}) {
+  final p = paper ? Pal.paper : (light ? Pal.lightPal : Pal.dark);
+  _pal = veil == null ? p : _veiled(p, veil);
+}
+
+/// Vrai quand un fond d'écran est affiché derrière les pages.
+bool get kWallpaperOn => _pal.bg.a < 1;
 
 bool get kLight => _pal.light;
 Color get kBg => _pal.bg;
@@ -79,9 +99,9 @@ Color get kField => _pal.field;
 Color get kAccent => _pal.accent; // bleu vif en sombre, bleu nuit doux en clair
 Color get kBlue => _pal.blue;
 
-ThemeData buildTheme({bool light = false, bool paper = false}) {
+ThemeData buildTheme({bool light = false, bool paper = false, double? veil}) {
   if (paper) light = true;
-  setPalette(light, paper: paper);
+  setPalette(light, paper: paper, veil: veil);
   final p = _pal;
   final base = ThemeData(
     brightness: light ? Brightness.light : Brightness.dark,
@@ -93,6 +113,16 @@ ThemeData buildTheme({bool light = false, bool paper = false}) {
     splashFactory: InkRipple.splashFactory,
   );
   return base.copyWith(
+    // avec un fond d'écran, les pages sont translucides : un fondu évite de voir deux pages glisser l'une sur l'autre
+    pageTransitionsTheme: veil == null
+        ? null
+        : const PageTransitionsTheme(builders: {
+            TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+            TargetPlatform.iOS: FadeForwardsPageTransitionsBuilder(),
+            TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
+            TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
+            TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
+          }),
     textTheme: base.textTheme.apply(bodyColor: p.text, displayColor: p.ink),
     iconTheme: IconThemeData(color: p.ink),
     dividerColor: p.border,

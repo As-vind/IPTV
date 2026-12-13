@@ -450,6 +450,18 @@ const List<Setting> kSettings = [
     ('light', 'Clair (blanc et bleu)'),
     ('auto', "Automatique (selon l'appareil)"),
   ]),
+  Setting('Affichage', 'wallpaper', "Fond d'écran", 'choice', 'none', choices: [
+    ('none', 'Aucun (couleur du thème)'),
+    ('argent', 'Argent'),
+    ('or', 'Or'),
+    ('sauge', 'Sauge'),
+    ('rubis', 'Rubis'),
+    ('nuit', 'Nuit bleue'),
+    ('ivoire', 'Ivoire'),
+    ('emeraude', 'Émeraude'),
+    ('custom', 'Image personnelle'),
+  ]),
+  Setting('Affichage', 'wallpaper_dim', "Fond d'écran : voile pour la lisibilité (%)", 'int', 55, lo: 0, hi: 90),
   Setting('Affichage', 'ui_inches', "Taille de l'écran (diagonale)", 'choice', 'auto', choices: [
     ('auto', 'Automatique'),
     ('24', "Jusqu'à 27\" (moniteur)"),

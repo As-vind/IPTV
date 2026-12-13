@@ -17,6 +17,7 @@ import 'scope.dart';
 import 'theme.dart';
 import 'widgets.dart';
 import 'tv_field.dart';
+import 'wallpaper.dart';
 
 const Map<String, String> _sectionTitles = {
   'Lecture': 'Lecture et anti-coupure',
@@ -60,6 +61,11 @@ class AdvancedSettings extends StatelessWidget {
       }
       if (st.key == 'passthrough' && !Platform.isAndroid) continue;
       if (st.key == 'pc_fullscreen' && !isDesktop) continue;
+      if (st.key == 'wallpaper') {
+        out.add(const WallpaperPicker());
+        continue;
+      }
+      if (st.key == 'wallpaper_dim' && s.wallpaper == 'none') continue;
       switch (st.type) {
         case 'bool':
           out.add(SwitchListTile(

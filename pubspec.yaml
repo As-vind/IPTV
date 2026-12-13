@@ -33,6 +33,7 @@ flutter:
     - assets/logo_dark.png
     - assets/logo_light.png
     - assets/admin.html
+    - assets/wallpapers/
 
 flutter_launcher_icons:
   android: true
