@@ -4,13 +4,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:qr/qr.dart';
 
 import '../core/channels.dart';
 import '../core/models.dart';
 import '../core/store.dart';
+import '../core/text.dart';
 import 'scope.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -336,7 +337,7 @@ Future<void> editGuide(BuildContext context, Map<String, dynamic> src) async {
     ),
   );
   if (url == null) return;
-  if (url.isNotEmpty && !RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) {
+  if (url.isNotEmpty && !httpSchemeRe.hasMatch(url)) {
     if (context.mounted) toast(context, "L'adresse doit commencer par http:// ou https://");
     return;
   }

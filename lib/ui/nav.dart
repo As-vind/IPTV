@@ -1,5 +1,5 @@
 // Navigation commune : ouvrir une fiche, un acteur, lancer la lecture.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
 import '../core/store.dart';

@@ -1,7 +1,7 @@
 // Cases et rangées façon OCTO+ (mêmes formats que la version Windows 2.6).
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/imgcache.dart';
 import '../core/meta.dart';

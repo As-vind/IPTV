@@ -199,7 +199,7 @@ Future<RefreshOut> refreshWorker(Map<String, dynamic> a) async {
     patch['device'] = cl.deviceId;
   } else {
     final loc = '${src['url']}'.trim();
-    if (RegExp(r'^https?://', caseSensitive: false).hasMatch(loc)) {
+    if (httpSchemeRe.hasMatch(loc)) {
       // téléchargée directement dans un fichier (pas de double copie en mémoire), puis analysée
       final tmp = '$cachePath.m3u.tmp';
       try {
@@ -235,6 +235,9 @@ Prepared prepareLibrary((List<Item>, bool, Set<String>, bool) a) {
   final byKind = <String, List<Item>>{'live': [], 'movie': [], 'series': []};
   final byUrl = <String, Item>{};
   final titles = <String, Map<String, List<Item>>>{'movie': {}, 'series': {}};
+  // quelques centaines de catégories pour des dizaines de milliers d'éléments : nom lisible calculé une fois
+  final pretty = <String, String>{};
+  String prettyOf(String g) => pretty[g] ??= prettyGroup(g);
   for (final it in its) {
     byUrl[it.url] = it;
     if (it.kind == 'movie' || it.kind == 'series') {
@@ -244,12 +247,14 @@ Prepared prepareLibrary((List<Item>, bool, Set<String>, bool) a) {
       it.q = norm('${it.name} $t');
       final rv = double.tryParse(it.rating);
       it.ratingStr = (rv != null && rv > 0) ? (rv > 10 ? rv / 10 : rv).toStringAsFixed(1) : '';
-      it.sub = [it.year, prettyGroup(it.group)].where((e) => e.isNotEmpty).join(' · ');
+      final pg = prettyOf(it.group);
+      it.sub = it.year.isEmpty ? pg : (pg.isEmpty ? it.year : '${it.year} · $pg');
       titles[it.kind]!.putIfAbsent(titleKey(t), () => []).add(it);
     } else {
-      it.title = it.grouped ? displayName(it.name) : stripLeadTags(it.name);
+      // regroupée : nom affiché déjà calculé par groupVariants (displayName)
+      it.title = it.grouped ? (it.title.isNotEmpty ? it.title : displayName(it.name)) : stripLeadTags(it.name);
       it.q = norm('${it.name} ${it.title}');
-      it.sub = prettyGroup(it.group);
+      it.sub = prettyOf(it.group);
     }
     byKind.putIfAbsent(it.kind, () => []).add(it);
   }
@@ -315,7 +320,7 @@ class AppState extends ChangeNotifier {
   final Map<String, Map<String, dynamic>> guides = {};
   final Map<String, Future<void>> _guideLoading = {};
   AdminServer? admin;
-  Timer? _maintT; // ignore: unused_field
+  Timer? _maintT;
   /// Liste complète (avant catégories masquées et regroupement) : administration web.
   List<Item> get rawItems => _raw;
   Map<String, dynamic>? profile;
@@ -801,7 +806,7 @@ class AppState extends ChangeNotifier {
   /// Recherche par mots du titre et/ou par année (« 2024 », « dune 2021 »).
   /// [local] : dans Jellyfin au lieu de la liste IPTV.
   List<Item> search(String query, String kind, {int limit = 80, bool local = false}) {
-    final terms = norm(query).split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    final terms = norm(query).split(whitespaceRe).where((e) => e.isNotEmpty).toList();
     if (terms.isEmpty) return [];
     final years = terms.where(_yearRe.hasMatch).toList();
     final words = terms.where((t) => !_yearRe.hasMatch(t)).toList();
@@ -1234,12 +1239,43 @@ class AppState extends ChangeNotifier {
     if (appLog.length > 400) appLog.removeRange(0, appLog.length - 400);
     try {
       final j = File('${_dir.path}/journal.log');
-      if (j.existsSync() && j.lengthSync() > 300000) {
-        j.writeAsStringSync('${appLog.join('\n')}\n');
+      // taille du journal suivie en mémoire : un seul accès disque par ligne (avant : trois)
+      _logBytes ??= j.existsSync() ? j.lengthSync() : 0;
+      if (_logBytes! > 300000) {
+        final all = '${appLog.join('\n')}\n';
+        j.writeAsStringSync(all);
+        _logBytes = utf8.encode(all).length;
       } else {
-        j.writeAsStringSync('$line\n', mode: FileMode.append);
+        final add = '$line\n';
+        j.writeAsStringSync(add, mode: FileMode.append);
+        _logBytes = _logBytes! + utf8.encode(add).length;
       }
-    } catch (_) {}
+    } catch (_) {
+      _logBytes = null;
+    }
+  }
+
+  int? _logBytes;
+
+  /// Arrête les minuteries, l'écoute du cycle de vie et l'administration web (fin de l'application, tests).
+  bool _disposed = false;
+
+  /// Une tâche de fond (actualisation, reconstruction) qui se termine après l'arrêt ne notifie plus personne.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _maintT?.cancel();
+    _idleT?.cancel();
+    if (_saveTimer?.isActive ?? false) save(now: true); // enregistrement en attente : fait tout de suite
+    _life?.dispose();
+    unawaited(admin?.stop());
+    super.dispose();
   }
 
   /// Page affichée (notée pour savoir où une éventuelle fermeture inattendue s'est produite).

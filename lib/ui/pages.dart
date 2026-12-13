@@ -1,7 +1,7 @@
 // Pages principales façon OCTO+ : Accueil, Films, Séries, Chaînes TV, collections (plateformes, studios).
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/meta.dart';
 import '../core/models.dart';

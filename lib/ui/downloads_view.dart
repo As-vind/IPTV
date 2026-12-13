@@ -1,5 +1,5 @@
 // Téléchargements : progression, pause / reprise, lecture hors ligne.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/downloads.dart';
 import 'nav.dart';

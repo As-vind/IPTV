@@ -10,18 +10,25 @@ import 'package:http/io_client.dart';
 
 const String kUserAgent = 'VLC/3.0.21 LibVLC/3.0.21';
 
+/// Services publics aux certificats toujours valides : un certificat invalide y signale une interception,
+/// jamais un serveur IPTV mal configuré (la clé TMDB n'est donc jamais envoyée à un tiers).
+const Set<String> kStrictTlsHosts = {'api.themoviedb.org', 'image.tmdb.org', 'www.themoviedb.org'};
+
+/// Certificat invalide accepté ? Oui pour les serveurs IPTV / Jellyfin (souvent auto-signés), non pour [kStrictTlsHosts].
+bool acceptBadCertificate(String host) => !kStrictTlsHosts.contains(host.toLowerCase());
+
 class LaxHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
     final c = super.createHttpClient(context);
-    c.badCertificateCallback = (cert, host, port) => true;
+    c.badCertificateCallback = (cert, host, port) => acceptBadCertificate(host);
     c.connectionTimeout = const Duration(seconds: 20);
     return c;
   }
 }
 
 final http.Client _client = IOClient(HttpClient()
-  ..badCertificateCallback = ((cert, host, port) => true)
+  ..badCertificateCallback = ((cert, host, port) => acceptBadCertificate(host))
   ..connectionTimeout = const Duration(seconds: 20));
 
 String decodeBody(List<int> bytes) {

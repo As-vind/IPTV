@@ -9,13 +9,17 @@ import 'package:path_provider/path_provider.dart';
 import 'models.dart';
 import 'net.dart';
 import 'store.dart';
+import 'text.dart';
 
 const List<String> kVideoExts = ['.mp4', '.mkv', '.avi', '.mov', '.m4v', '.ts', '.wmv', '.flv', '.webm', '.mpg', '.mpeg'];
 
+final RegExp _badFileChars = RegExp(r'[\\/:*?"<>|\r\n\t]+');
+
 String safeFileName(String name) {
-  var n = name.replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]+'), ' ').trim();
-  n = n.replaceAll(RegExp(r'\s+'), ' ');
-  while (n.endsWith('.')) {
+  var n = name.replaceAll(_badFileChars, ' ').trim();
+  n = n.replaceAll(whitespaceRe, ' ');
+  // ni point ni espace final (refusés ou supprimés en silence par Windows et certains stockages Android)
+  while (n.endsWith('.') || n.endsWith(' ')) {
     n = n.substring(0, n.length - 1);
   }
   if (n.length > 120) n = n.substring(0, 120);
