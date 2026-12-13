@@ -45,6 +45,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   ExoCtl? _exo;
   bool _exoOff = false; // ExoPlayer ne lit pas ce contenu : repli sur mpv
   bool _exoEnded = false;
+  int _posTick = -1;
   int _exoNetTries = 0;
   bool get _useExo {
     if (!Platform.isAndroid || _exoOff) return false;
@@ -205,10 +206,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _subs.addAll([
       _player.stream.position.listen((p) {
-        if (_exo != null) return;
+        if (_exo != null || !mounted) return;
+        _pos = p; // toujours à jour (surveillance, reprise, sauvegarde)
         // la vidéo avance : un message d'erreur éventuel n'était qu'un avertissement
-        if (_error.isNotEmpty && p > _errAt + const Duration(milliseconds: 800)) _error = '';
-        setState(() => _pos = p);
+        var redraw = false;
+        if (_error.isNotEmpty && p > _errAt + const Duration(milliseconds: 800)) {
+          _error = '';
+          redraw = true;
+        }
+        // l'écran n'est redessiné que 4 fois par seconde, et seulement si le temps est affiché
+        // (avant : à chaque image vidéo, en plus du décodage → saccades sur les petites TV)
+        final tick = p.inMilliseconds ~/ 250;
+        if (_showUi && tick != _posTick) {
+          _posTick = tick;
+          redraw = true;
+        }
+        if (redraw) setState(() {});
       }),
       _player.stream.duration.listen((d) => _exo == null ? setState(() => _dur = d) : null),
       _player.stream.buffer.listen((b) => _exo == null ? _buf = b : null),
@@ -359,14 +372,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final local = _live ? null : _s.downloads.localFile(it.url);
     _localFile = local != null;
     final probe = PlayItem(name: it.name, url: v.url, kind: it.kind, opts: v.opts);
+    // l'écran peut avoir été fermé pendant chaque attente : on s'arrête alors (lecteur déjà libéré)
     if (_useExo) {
       await _player.stop();
+      if (!mounted) return;
       await _openExo(playUrl, _headers(probe), local);
       if (mounted) setState(() {});
       return;
     }
     await _closeExo();
+    if (!mounted) return;
     await _applyProps(local != null, jellyfin: local == null && (jellyfinIsDirect(v.url) || useAlt));
+    if (!mounted) return;
     await _player.open(local != null ? Media(local) : Media(playUrl, httpHeaders: _headers(probe)), play: true);
     if (mounted) setState(() {});
   }

@@ -88,7 +88,7 @@ class ExoPlatformView(private val ctx: Context, id: Int, messenger: BinaryMessen
                 "play" -> { player?.play(); result.success(null) }
                 "pause" -> { player?.pause(); result.success(null) }
                 "seek" -> { player?.seekTo((call.argument<Number>("ms") ?: 0).toLong()); result.success(null) }
-                "stop" -> { player?.stop(); result.success(null) }
+                "stop" -> { handler.removeCallbacks(tick); player?.stop(); result.success(null) }
                 "tracks" -> result.success(tracks())
                 "select" -> { select(call); result.success(null) }
                 "textOff" -> {

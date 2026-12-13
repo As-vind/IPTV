@@ -200,11 +200,11 @@ async function loadState(){
   $("#srcs").innerHTML = STATE.sources.map(s=>`<div class="item"><div class="t"><b>${s.type==="xtream"?"📡":"📄"} ${esc(s.name)} ${s.current?'<span class="tag cur">en cours</span>':""}</b>
      <span class="muted">${s.type==="xtream"?"Compte Xtream · "+esc(s.server):s.file?"Fichier · "+esc(s.file):"Lien · "+esc(s.url)}${s.updated?" · mise à jour "+new Date(s.updated*1000).toLocaleString("fr-FR"):""}</span><br>
      <span class="muted">Guide TV : ${esc(s.epg||s.epg_auto||"celui du fournisseur")}</span></div>
-     <div class="row">${s.current?"":`<button class="small" data-a="select" data-id="${s.id}">Utiliser</button>`}
-     <button class="small" data-a="refresh" data-id="${s.id}">⟳ Actualiser</button>
-     <button class="small" data-a="rename" data-id="${s.id}">Renommer</button>
-     <button class="small" data-a="epg" data-id="${s.id}">Guide TV</button>
-     <button class="small danger" data-a="delete" data-id="${s.id}">Supprimer</button></div></div>`).join("") || '<div class="muted">Aucune liste.</div>';
+     <div class="row">${s.current?"":`<button class="small" data-a="select" data-id="${esc(s.id)}">Utiliser</button>`}
+     <button class="small" data-a="refresh" data-id="${esc(s.id)}">⟳ Actualiser</button>
+     <button class="small" data-a="rename" data-id="${esc(s.id)}">Renommer</button>
+     <button class="small" data-a="epg" data-id="${esc(s.id)}">Guide TV</button>
+     <button class="small danger" data-a="delete" data-id="${esc(s.id)}">Supprimer</button></div></div>`).join("") || '<div class="muted">Aucune liste.</div>';
   const dd=$("#dedupe"); const st=STATE.settings.find(x=>x.key==="dedupe"); if(st) dd.checked=!!st.value;
   $("#dedupest").textContent = c.live_raw ? `${c.live_raw.toLocaleString("fr-FR")} flux → ${c.live.toLocaleString("fr-FR")} chaînes affichées` : "";
 }
@@ -282,9 +282,9 @@ async function loadSettings(){
   for(const s of STATE.settings){
     if(s.section!==sec){sec=s.section;html+=`<h3>${esc(sec)}</h3>`;}
     let input;
-    if(s.type==="bool") input=`<input type="checkbox" data-k="${s.key}" ${s.value?"checked":""}>`;
-    else if(s.type==="choice") input=`<select data-k="${s.key}">${s.choices.map(([v,l])=>`<option value="${esc(v)}" ${v===s.value?"selected":""}>${esc(l)}</option>`).join("")}</select>`;
-    else input=`<input type="number" data-k="${s.key}" value="${s.value}" min="${s.min}" max="${s.max}" step="${s.type==="float"?0.5:1}">`;
+    if(s.type==="bool") input=`<input type="checkbox" data-k="${esc(s.key)}" ${s.value?"checked":""}>`;
+    else if(s.type==="choice") input=`<select data-k="${esc(s.key)}">${s.choices.map(([v,l])=>`<option value="${esc(v)}" ${v===s.value?"selected":""}>${esc(l)}</option>`).join("")}</select>`;
+    else input=`<input type="number" data-k="${esc(s.key)}" value="${esc(s.value)}" min="${esc(s.min)}" max="${esc(s.max)}" step="${s.type==="float"?0.5:1}">`;
     html+=`<label for="s_${s.key}">${esc(s.label)}</label><div>${input.replace("data-k",'id="s_'+s.key+'" data-k')}</div>`;
   }
   $("#form").innerHTML=html;

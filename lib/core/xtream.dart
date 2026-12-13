@@ -24,8 +24,8 @@ class XtreamClient {
       '${src['server']}', '${src['user']}'.trim(), '${src['password']}'.trim(),
       liveExt: '${src['live_ext'] ?? 'ts'}');
 
-  String get _qu => Uri.encodeComponent(user);
-  String get _qp => Uri.encodeComponent(pwd);
+  late final String _qu = Uri.encodeComponent(user); // calculé une fois (et non pour chacun des 100 000 liens)
+  late final String _qp = Uri.encodeComponent(pwd);
 
   Future<dynamic> api([String? action, Map<String, String> params = const {}, Duration timeout = const Duration(seconds: 90)]) {
     final q = {'username': user, 'password': pwd, if (action != null) 'action': action, ...params};

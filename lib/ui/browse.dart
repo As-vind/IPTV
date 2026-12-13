@@ -1,3 +1,5 @@
+import 'dart:async';
+
 // Parcourir : chaînes / films / séries par pays et catégories + Ma liste.
 import 'package:flutter/material.dart';
 
@@ -36,11 +38,26 @@ class _BrowseViewState extends State<BrowseView> {
 
   @override
   void dispose() {
+    _qT?.cancel();
     _filterC.dispose();
     super.dispose();
   }
 
+  // Résultats gardés tant que rien ne change (la page se redessine souvent : focus, jaquettes…)
+  Timer? _qT;
+  Object? _resKey, _poolKey;
+  List<Item> _res = const [];
+  List<String> _countries = const [];
+  Map<String, int> _countryCounts = const {};
+
   List<Item> _filtered(AppState s) {
+    final key = (s.libVersion, widget.local, widget.kind, _country, _group, _q, _sort);
+    if (key == _resKey) return _res;
+    _resKey = key;
+    return _res = _compute(s);
+  }
+
+  List<Item> _compute(AppState s) {
     var res = (widget.local ? s.localByKind : s.byKind)[widget.kind] ?? [];
     if (_country != '*') res = res.where((i) => i.country == _country).toList();
     if (_group != '*') res = res.where((i) => i.group == _group).toList();
@@ -49,7 +66,9 @@ class _BrowseViewState extends State<BrowseView> {
       res = res.where((i) => terms.every(i.q.contains)).toList();
     }
     if (_sort == 1) {
-      res = List.of(res)..sort((a, b) => norm(a.title).compareTo(norm(b.title)));
+      // clé de tri calculée une fois par titre (et non à chaque comparaison)
+      final keyed = [for (final i in res) (norm(i.title), i)]..sort((a, b) => a.$1.compareTo(b.$1));
+      res = [for (final e in keyed) e.$2];
     } else if (_sort == 2) {
       res = List.of(res)..sort((a, b) => b.addedInt.compareTo(a.addedInt));
     } else if (_sort == 3) {
@@ -85,12 +104,19 @@ class _BrowseViewState extends State<BrowseView> {
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final pool = (widget.local ? s.localByKind : s.byKind)[widget.kind] ?? [];
-    final countryCounts = <String, int>{};
-    for (final i in pool) {
-      countryCounts[i.country] = (countryCounts[i.country] ?? 0) + 1;
+    final pk = (s.libVersion, widget.local, widget.kind);
+    if (pk != _poolKey) {
+      _poolKey = pk;
+      final cc = <String, int>{};
+      for (final i in pool) {
+        cc[i.country] = (cc[i.country] ?? 0) + 1;
+      }
+      _countryCounts = cc;
+      _countries = cc.keys.toList()
+        ..sort((a, b) => a == 'ZZ' ? 1 : (b == 'ZZ' ? -1 : norm(countryName(a)).compareTo(norm(countryName(b)))));
     }
-    final countries = countryCounts.keys.toList()
-      ..sort((a, b) => a == 'ZZ' ? 1 : (b == 'ZZ' ? -1 : norm(countryName(a)).compareTo(norm(countryName(b)))));
+    final countryCounts = _countryCounts;
+    final countries = _countries;
     final sub = _country == '*' ? pool : pool.where((i) => i.country == _country).toList();
     final groups = <String>[];
     final seen = <String>{};
@@ -121,7 +147,13 @@ class _BrowseViewState extends State<BrowseView> {
               controller: _filterC,
               hint: 'Filtrer…',
               prefixIcon: const Icon(Icons.search),
-              onChanged: (v) => setState(() => _q = v.trim()),
+              // filtrage après une courte pause de frappe (pas à chaque lettre sur 50 000 titres)
+              onChanged: (v) {
+                _qT?.cancel();
+                _qT = Timer(const Duration(milliseconds: 250), () {
+                  if (mounted) setState(() => _q = v.trim());
+                });
+              },
             ),
           ),
           if (!live)

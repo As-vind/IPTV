@@ -10,18 +10,25 @@ import 'package:http/io_client.dart';
 
 const String kUserAgent = 'VLC/3.0.21 LibVLC/3.0.21';
 
+/// Certificat invalide toléré (beaucoup de serveurs IPTV et de Jellyfin locaux en ont un),
+/// SAUF pour les services publics où un faux certificat signale une interception (TMDB).
+bool allowBadCert(String host) {
+  final h = host.toLowerCase();
+  return !(h == 'themoviedb.org' || h.endsWith('.themoviedb.org') || h == 'image.tmdb.org' || h.endsWith('.tmdb.org'));
+}
+
 class LaxHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
     final c = super.createHttpClient(context);
-    c.badCertificateCallback = (cert, host, port) => true;
+    c.badCertificateCallback = (cert, host, port) => allowBadCert(host);
     c.connectionTimeout = const Duration(seconds: 20);
     return c;
   }
 }
 
 final http.Client _client = IOClient(HttpClient()
-  ..badCertificateCallback = ((cert, host, port) => true)
+  ..badCertificateCallback = ((cert, host, port) => allowBadCert(host))
   ..connectionTimeout = const Duration(seconds: 20));
 
 String decodeBody(List<int> bytes) {
@@ -54,7 +61,8 @@ Future<List<int>> getBytes(String url, {Map<String, String>? headers, Duration t
 class HttpStatusError extends HttpException {
   final int code;
   final String? retryAfter;
-  HttpStatusError(this.code, String url, [this.retryAfter]) : super('Erreur HTTP $code', uri: Uri.tryParse(url));
+  // l'adresse n'est pas gardée dans l'erreur : elle contient souvent l'identifiant et le mot de passe Xtream
+  HttpStatusError(this.code, String url, [this.retryAfter]) : super('Erreur HTTP $code');
 }
 
 /// Limite le nombre de requêtes simultanées (TMDB refuse les rafales).
@@ -111,7 +119,13 @@ Future<int> streamJsonObjects(String url, void Function(Map<String, dynamic>) on
   final r = await _client.send(rq).timeout(const Duration(seconds: 60));
   if (r.statusCode >= 400) throw HttpStatusError(r.statusCode, url, r.headers['retry-after']);
   final sc = JsonObjectScanner(onObj);
-  await r.stream.timeout(const Duration(seconds: 60)).forEach(sc.add).timeout(timeout);
+  // abonnement annulé en cas de délai dépassé : un essai abandonné n'ajoute plus rien pendant le suivant
+  final sub = r.stream.timeout(const Duration(seconds: 60)).listen(sc.add);
+  try {
+    await sub.asFuture<void>().timeout(timeout);
+  } finally {
+    await sub.cancel();
+  }
   sc.close();
   return sc.count;
 }
@@ -187,9 +201,11 @@ Future<void> downloadToFile(String url, String path, {Duration timeout = const D
   final r = await _client.send(rq).timeout(const Duration(seconds: 60));
   if (r.statusCode >= 400) throw HttpStatusError(r.statusCode, url, r.headers['retry-after']);
   final sink = File(path).openWrite();
+  final sub = r.stream.timeout(const Duration(seconds: 60)).listen(sink.add);
   try {
-    await sink.addStream(r.stream.timeout(const Duration(seconds: 60))).timeout(timeout);
+    await sub.asFuture<void>().timeout(timeout);
   } finally {
+    await sub.cancel(); // jamais de fermeture pendant un envoi en cours (erreur qui masquait la vraie cause)
     await sink.close();
   }
 }

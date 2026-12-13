@@ -5,8 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# droits minimaux : seule la publication écrit dans le dépôt (création de la version)
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -261,6 +262,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      # l'image Windows de GitHub n'a plus « unzip », dont l'installateur de Flutter a besoin
+      - name: Outil de décompression
+        run: command -v unzip >/dev/null || choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -322,6 +326,8 @@ jobs:
 
   publication:
     name: Publication
+    permissions:
+      contents: write
     needs: [android, ios, android-store, ios-store, windows, desktop-windows, desktop-macos]
     if: always() && needs.android.result == 'success'
     runs-on: ubuntu-latest

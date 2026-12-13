@@ -6,14 +6,6 @@ import 'theme.dart';
 
 enum Device { phone, tablet, desktop, tv, projector }
 
-const deviceLabels = {
-  Device.phone: 'Téléphone',
-  Device.tablet: 'Tablette',
-  Device.desktop: 'Ordinateur',
-  Device.tv: 'Télévision',
-  Device.projector: 'Vidéoprojecteur',
-};
-
 /// Appareil choisi dans Paramètres → Affichage, ou détecté automatiquement.
 Device deviceOf(BuildContext context) {
   final s = AppScope.of(context);

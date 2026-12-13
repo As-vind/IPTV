@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show compute;
@@ -103,15 +104,40 @@ class LanImport {
       await stop();
       throw const SocketException('Aucun réseau Wi-Fi / Ethernet détecté.');
     }
-    address = 'http://$ip:${srv.port}';
+    // clé aléatoire à usage unique dans l'adresse (et donc dans le QR code) : seul l'appareil qui a scanné
+    // le QR code peut envoyer quelque chose ; un autre appareil du réseau ou une page web ne le peut pas.
+    final r = Random.secure();
+    const abc = 'abcdefghijkmnpqrstuvwxyz23456789';
+    _key = List.generate(6, (_) => abc[r.nextInt(abc.length)]).join();
+    address = 'http://$ip:${srv.port}/$_key/';
     srv.listen(_handle, onError: (_) {});
     return address;
   }
 
+  String _key = '';
+  bool _uploading = false;
+
   Future<void> _handle(HttpRequest req) async {
     final res = req.response;
+    final seg = req.uri.pathSegments;
+    if (_key.isEmpty || seg.isEmpty || seg.first != _key) {
+      res.statusCode = 404;
+      res.headers.contentType = ContentType('text', 'plain', charset: 'utf-8');
+      res.write("Adresse périmée : rouvrez « Envoyer depuis un autre appareil » sur la TV puis rescannez le QR code.");
+      await res.close();
+      return;
+    }
+    if (seg.length == 1 && !req.uri.path.endsWith('/')) {
+      // les liens de la page sont relatifs à « /clé/ »
+      res.statusCode = 302;
+      res.headers.set('Location', '/$_key/${req.uri.hasQuery ? '?${req.uri.query}' : ''}');
+      await res.close();
+      return;
+    }
+    final action = seg.length > 1 ? seg[1] : '';
     try {
-      if (req.method == 'POST' && req.uri.path == '/link') {
+      if (req.method == 'POST' && action == 'link') {
+        if (req.headers.contentType?.mimeType != 'application/json') throw const FormatException('format refusé');
         final b = BytesBuilder(copy: false);
         await for (final chunk in req) {
           b.add(chunk);
@@ -129,13 +155,25 @@ class LanImport {
           _links.add(link);
           return;
         }
-      } else if (req.method == 'POST' && req.uri.path == '/upload') {
-        final b = BytesBuilder(copy: false);
-        await for (final chunk in req) {
-          b.add(chunk);
-          if (b.length > 150 * 1024 * 1024) throw const FormatException('Fichier trop volumineux (150 Mo max).');
+      } else if (req.method == 'POST' && action == 'upload') {
+        if (_uploading) {
+          res.statusCode = 503;
+          res.write('Un envoi est déjà en cours : patientez.');
+          await res.close();
+          return;
         }
-        final Uint8List data = b.takeBytes();
+        _uploading = true;
+        final Uint8List data;
+        try {
+          final b = BytesBuilder(copy: false);
+          await for (final chunk in req) {
+            b.add(chunk);
+            if (b.length > 150 * 1024 * 1024) throw const FormatException('Fichier trop volumineux (150 Mo max).');
+          }
+          data = b.takeBytes();
+        } finally {
+          _uploading = false;
+        }
         final name = Uri.decodeComponent(req.headers.value('x-name') ?? 'liste.m3u');
         if (await countEntriesAsync(data) == 0) {
           res.statusCode = 422;
@@ -216,7 +254,7 @@ button{margin-top:10px;width:100%;padding:14px;border:0;border-radius:999px;back
 const st=document.getElementById('st'),drop=document.getElementById('drop');
 if(location.search.indexOf('jf=1')>=0){document.getElementById('jfbox').open=true;document.getElementById('jsv').focus();}
 async function send(file){if(!file)return;st.className='';st.textContent='Envoi de « '+file.name+' »…';
-try{const r=await fetch('/upload',{method:'POST',headers:{'x-name':encodeURIComponent(file.name),'x-label':encodeURIComponent(document.getElementById('nm').value.trim())},body:file});
+try{const r=await fetch('upload',{method:'POST',headers:{'x-name':encodeURIComponent(file.name),'x-label':encodeURIComponent(document.getElementById('nm').value.trim())},body:file});
 const t=await r.text();if(r.ok){st.className='ok';st.textContent='✓ Liste reçue — sur la TV, appuyez simplement sur OK pour ajouter.';}
 else{st.className='err';st.textContent='⚠ '+t;}}catch(e){st.className='err';st.textContent='⚠ La TV ne répond plus : rouvrez « Envoyer depuis un autre appareil » sur la TV puis rescannez le QR code.';}}
 document.getElementById('f').onchange=e=>send(e.target.files[0]);
@@ -226,7 +264,7 @@ drop.addEventListener('drop',e=>send(e.dataTransfer.files[0]));
 const st2=document.getElementById('st2');
 document.getElementById('go').onclick=async()=>{const v=id=>document.getElementById(id).value.trim();
 st2.className='';st2.textContent='Envoi…';
-try{const r=await fetch('/link',{method:'POST',headers:{'Content-Type':'application/json'},
+try{const r=await fetch('link',{method:'POST',headers:{'Content-Type':'application/json'},
 body:JSON.stringify({name:v('nm'),jf_server:v('jsv'),jf_user:v('jus'),jf_password:document.getElementById('jpw').value,text:v('t'),server:v('sv'),user:v('us'),password:document.getElementById('pw').value})});
 const t=await r.text();if(r.ok){st2.className='ok';st2.textContent='✓ Envoyé — sur la TV, appuyez simplement sur OK pour ajouter.';}
 else{st2.className='err';st2.textContent='⚠ '+t;}}catch(e){st2.className='err';st2.textContent='⚠ La TV ne répond plus : rouvrez « Envoyer depuis un autre appareil » sur la TV puis rescannez le QR code.';}};
