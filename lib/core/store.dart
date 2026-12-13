@@ -23,11 +23,18 @@ import 'models.dart';
 import 'net.dart';
 import 'playlist_import.dart';
 import 'text.dart';
+import 'updater.dart';
 import 'wallpaper.dart';
 import 'xtream.dart';
 
 const String kAppTitle = 'IPTV Player';
 const String kAppVersion = '3.0';
+
+/// Numéro de compilation (fourni par GitHub Actions), 0 pour une compilation locale.
+const int kAppBuild = int.fromEnvironment('APP_BUILD');
+
+/// Version complète, comme sur la page Releases : « 3.0.88 ».
+const String kAppFullVersion = kAppBuild > 0 ? '$kAppVersion.$kAppBuild' : kAppVersion;
 
 /// Clé TMDB intégrée (jaquettes, fonds, acteurs). Un secret GitHub TMDB_KEY, s'il existe, la remplace.
 const String _kTmdbDefault =
@@ -332,6 +339,7 @@ class AppState extends ChangeNotifier {
   final Map<String, List<Map<String, dynamic>>> _listMem = {};
   final Map<String, Future<List<Map<String, dynamic>>>> _listPending = {};
   late final DownloadManager downloads = DownloadManager(this);
+  late final Updater updater = Updater(this);
   final Map<String, Future<Map<String, dynamic>?>> _metaPending = {};
   Timer? _saveTimer;
 

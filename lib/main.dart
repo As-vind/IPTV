@@ -18,6 +18,7 @@ import 'ui/profiles.dart';
 import 'ui/scope.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
+import 'ui/update_card.dart';
 import 'ui/wallpaper.dart';
 
 /// Messages courts affichés hors de tout écran (listes déposées ou ouvertes avec l'application).
@@ -67,6 +68,15 @@ Future<void> main(List<String> args) async {
   });
   GestureBinding.instance.pointerRouter.addGlobalRoute((_) => state.lastInput = DateTime.now());
   runApp(IptvApp(state: state));
+  // nouvelle version publiée sur GitHub : proposée au démarrage (au plus deux fois par jour)
+  unawaited(state.updater.autoCheck().then((ok) {
+    if (!ok) return;
+    messengerKey.currentState?.showSnackBar(SnackBar(
+      content: Text('Nouvelle version ${state.updater.latest!.version} disponible'),
+      duration: const Duration(seconds: 12),
+      action: SnackBarAction(label: 'Installer', onPressed: () => unawaited(installUpdate(state, _say))),
+    ));
+  }));
   // double-clic sur un fichier .m3u, ou « Ouvrir avec IPTV Player » (ordinateur)
   final files = playlistArgs(args);
   if (files.isNotEmpty) {

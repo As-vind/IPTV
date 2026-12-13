@@ -10,6 +10,7 @@ import '../core/meta.dart';
 import '../core/jellyfin.dart';
 import '../core/playlist_import.dart';
 import 'advanced.dart';
+import 'update_card.dart';
 import 'tv_field.dart';
 import '../core/store.dart';
 import 'scope.dart';
@@ -598,6 +599,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onSelected: (_) => s.setLang(code),
             ),
         ]),
+        _h('Mises à jour'),
+        const UpdateCard(),
         _h('Lecture, pré-chargement et téléchargements'),
         Text(
             "Pré-chargement : le film ou l'épisode se télécharge en avance pendant que vous regardez. Si la connexion "

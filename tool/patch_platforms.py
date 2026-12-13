@@ -71,6 +71,20 @@ class MainActivity : FlutterActivity() {{
                         result.success(emptyList<Any>())
                     }}
                 }}
+                "installApk" -> {{
+                    // mise à jour téléchargée depuis GitHub : le programme d'installation d'Android prend le relais
+                    try {{
+                        val f = java.io.File(call.argument<String>("path")!!)
+                        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", f)
+                        val i = android.content.Intent(android.content.Intent.ACTION_VIEW)
+                        i.setDataAndType(uri, "application/vnd.android.package-archive")
+                        i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(i)
+                        result.success(true)
+                    }} catch (e: Exception) {{
+                        result.error("install", e.message, null)
+                    }}
+                }}
                 else -> result.notImplemented()
             }}
         }}
@@ -84,6 +98,27 @@ s2 = open(man, encoding="utf-8").read()
 if "largeHeap" not in s2:
     s2 = s2.replace("<application", '<application\n        android:largeHeap="true"', 1)
     open(man, "w", encoding="utf-8").write(s2)
+
+# ---------------- Android : mise à jour depuis GitHub (APK téléchargé puis ouvert par l'installateur d'Android).
+# Pas dans la version Google Play (STORE_BUILD=1) : le Play Store gère lui-même les mises à jour.
+if os.environ.get("STORE_BUILD") != "1":
+    s3 = open(man, encoding="utf-8").read()
+    if "REQUEST_INSTALL_PACKAGES" not in s3:
+        s3 = s3.replace("<application", '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <application', 1)
+    if "FileProvider" not in s3:
+        s3 = s3.replace("</application>", """    <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>
+        </provider>
+    </application>""", 1)
+    open(man, "w", encoding="utf-8").write(s3)
+    xd = os.path.join(ROOT, "android/app/src/main/res/xml")
+    os.makedirs(xd, exist_ok=True)
+    open(os.path.join(xd, "update_paths.xml"), "w", encoding="utf-8").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n<paths>\n    <cache-path name="updates" path="updates/"/>\n</paths>\n')
 
 # ---------------- Android : modules (ex. file_picker) compilés avec le même SDK récent que l'application
 fix = os.path.join(ROOT, "android/fix_sdk.gradle")

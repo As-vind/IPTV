@@ -479,6 +479,7 @@ const List<Setting> kSettings = [
     ('90', '90 %'),
     ('100', '100 %'),
   ]),
+  Setting('Maintenance', 'update_check', 'Rechercher les mises à jour au démarrage (GitHub)', 'bool', true),
   Setting('Maintenance', 'auto_refresh_h', 'Actualisation automatique des listes (heures, 0 = jamais)', 'int', 24,
       lo: 0, hi: 168),
   Setting('Maintenance', 'cache_max_mb', "Taille maximale du cache d'images (Mo)", 'int', 500, lo: 50, hi: 5000),
