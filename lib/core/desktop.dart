@@ -1,4 +1,5 @@
 // Ordinateur (Windows, Mac, Linux) : fenêtre, plein écran, listes M3U déposées ou ouvertes avec l'application.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -16,38 +17,35 @@ List<String> playlistArgs(List<String> args) =>
 
 class Desktop {
   Desktop._();
-  static Window? _win;
+  static bool _ready = false;
+  static bool _full = false;
 
   static Future<void> init() async {
     if (!isDesktop) return;
     try {
-      _win = WindowManager.instance.getCurrent();
-      _win?.minimumSize = const Size(720, 480).toNative();
+      await windowManager.ensureInitialized();
+      await windowManager.setMinimumSize(const Size(720, 480));
+      _full = await windowManager.isFullScreen();
+      _ready = true;
     } catch (_) {
       // sans le module de fenêtre, l'application marche quand même (sans plein écran)
-      _win = null;
     }
   }
 
-  static bool get isFullScreen {
-    try {
-      return _win?.isFullScreen ?? false;
-    } catch (_) {
-      return false;
-    }
-  }
+  /// État connu du plein écran (mis à jour à chaque bascule faite par l'application).
+  static bool get isFullScreen => _full;
 
   static void setFullScreen(bool on) {
-    try {
-      if (_win != null && _win!.isFullScreen != on) _win!.isFullScreen = on;
-    } catch (_) {}
+    if (!_ready || _full == on) return;
+    _full = on;
+    unawaited(windowManager.setFullScreen(on).catchError((_) {}));
   }
 
-  static void toggleFullScreen() => setFullScreen(!isFullScreen);
+  static void toggleFullScreen() => setFullScreen(!_full);
 
   /// F11 bascule le plein écran partout dans l'application.
   static bool onKey(KeyEvent e) {
-    if (_win == null || e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.f11) return false;
+    if (!_ready || e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.f11) return false;
     toggleFullScreen();
     return true;
   }
