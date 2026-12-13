@@ -175,7 +175,7 @@ class _SourceDialogState extends State<_SourceDialog> {
       if (!mounted) return;
       // Panneau dédié (adresse + QR code) : rien n'est coupé en bas de l'écran, même sur une TV.
       // depuis le formulaire Jellyfin, la page du téléphone s'ouvre directement sur les champs Jellyfin
-      final shown = _mode == _Mode.jellyfin ? '$a/?jf=1' : a;
+      final shown = _mode == _Mode.jellyfin ? '$a?jf=1' : a;
       final got = await showDialog<Object>(context: context, builder: (_) => LanReceiveDialog(lan: _lan!, address: shown));
       await _lan?.stop();
       _lan = null;
@@ -516,7 +516,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Paramètres')),
       // toute la page reste construite : la télécommande peut toujours descendre vers les réglages suivants
-      body: ListView(cacheExtent: 6000, padding: EdgeInsets.fromLTRB(pad, 0, pad, 50), children: [
+      body: ListView(scrollCacheExtent: const ScrollCacheExtent.pixels(6000), padding: EdgeInsets.fromLTRB(pad, 0, pad, 50), children: [
         _h('Sources'),
         for (final src in s.sources)
           Card(

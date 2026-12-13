@@ -91,7 +91,12 @@ void main() {
       final addr = await lan.start();
       final got = lan.files.first;
       final c = HttpClient();
-      final rq = await c.postUrl(Uri.parse(addr.replaceFirst(RegExp(r'//[^:]+'), '//127.0.0.1') + '/upload'));
+      final base = addr.replaceFirst(RegExp(r'//[^:]+'), '//127.0.0.1');
+      // sans la clé du QR code : refusé
+      final bad = await (await c.postUrl(Uri.parse(base.replaceFirst(RegExp(r'/[a-z0-9]+/$'), '/') + 'upload'))).close();
+      expect(bad.statusCode, 404);
+      await bad.drain<void>();
+      final rq = await c.postUrl(Uri.parse('${base}upload'));
       rq.headers.set('x-name', 'ma%20liste.m3u');
       rq.add(bytes);
       final rs = await rq.close();

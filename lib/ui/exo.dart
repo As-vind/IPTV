@@ -47,7 +47,21 @@ class ExoCtl extends ChangeNotifier {
     if (!_ready.isCompleted) _ready.complete();
   }
 
+  bool _gone = false;
+
+  @override
+  void dispose() {
+    // plus aucun message natif après la fermeture : le lecteur et l'écran sont libérés de la mémoire
+    _gone = true;
+    _ch?.setMethodCallHandler(null);
+    onError = null;
+    onUnsupported = null;
+    onTracks = null;
+    super.dispose();
+  }
+
   Future<dynamic> _onCall(MethodCall c) async {
+    if (_gone) return null;
     switch (c.method) {
       case 'state':
         final m = c.arguments as Map;

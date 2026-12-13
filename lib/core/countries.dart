@@ -71,11 +71,15 @@ String? resolveCountry(String tok) {
   return (kCountries.containsKey(t) && t != 'ZZ') ? t : null;
 }
 
+final RegExp _tvgCountrySep = RegExp(r'[;,|/ ]+');
+
 String detectCountry({String group = '', String name = '', String tvgCountry = '', String tvgId = ''}) {
-  for (final raw in tvgCountry.split(RegExp(r'[;,|/ ]+'))) {
-    var t = raw.trim().toUpperCase();
-    if (t == 'UK') t = 'GB';
-    if (kCountries.containsKey(t) && t != 'ZZ') return t;
+  if (tvgCountry.isNotEmpty) {
+    for (final raw in tvgCountry.split(_tvgCountrySep)) {
+      var t = raw.trim().toUpperCase();
+      if (t == 'UK') t = 'GB';
+      if (kCountries.containsKey(t) && t != 'ZZ') return t;
+    }
   }
   for (final text in [group, name]) {
     final m = _prefixRe.firstMatch(text);

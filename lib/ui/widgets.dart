@@ -295,80 +295,6 @@ class PosterCard extends StatelessWidget {
   }
 }
 
-/// Carte large 16:9 (chaînes du moment, nouveautés, reprise).
-class WideCard extends StatelessWidget {
-  final String image;
-  final String title;
-  final String sub;
-  final String overlay;
-  final String badge; // LIVE / NOUVEAU
-  final String time;
-  final double progress;
-  final bool logoMode; // logo de chaîne centré
-  final VoidCallback onTap;
-  const WideCard({super.key, required this.image, required this.title, this.sub = '', this.overlay = '', this.badge = '',
-      this.time = '', this.progress = 0, this.logoMode = false, required this.onTap});
-  static double width(BuildContext c) => 270 * uiScale(c);
-  @override
-  Widget build(BuildContext context) {
-    final w = width(context);
-    final h = w * 9 / 16;
-    return SizedBox(
-      width: w,
-      child: FocusTile(
-        onTap: onTap,
-        builder: (on) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-            width: w,
-            height: h,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: on ? kAccent : Colors.transparent, width: 2.5),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Stack(fit: StackFit.expand, children: [
-                if (logoMode)
-                  Container(
-                    decoration: const BoxDecoration(
-                        gradient: LinearGradient(colors: [Color(0xFF232A3D), Color(0xFF10131B)],
-                            begin: Alignment.topLeft, end: Alignment.bottomRight)),
-                    padding: EdgeInsets.fromLTRB(w * .2, h * .14, w * .2, h * .3),
-                    child: NetImg(image, fallbackText: overlay.isEmpty ? title : overlay, fit: BoxFit.contain, radius: 0, cacheWidth: decodeWidth(context, w * .6)),
-                  )
-                else
-                  NetImg(image, fallbackText: title, radius: 0, cacheWidth: decodeWidth(context, w)),
-                if (overlay.isNotEmpty)
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                          begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                          stops: [0.5, 1], colors: [Colors.transparent, Color(0xC0000000)]),
-                    ),
-                  ),
-                if (overlay.isNotEmpty)
-                  Positioned(
-                    left: 10, right: 10, bottom: 8,
-                    child: Text(overlay, maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Colors.white)),
-                  ),
-                if (badge == 'LIVE') const Positioned(right: 8, top: 8, child: Pill('LIVE')),
-                if (badge.isNotEmpty && badge != 'LIVE') Positioned(left: 8, top: 8, child: Pill(badge, size: 9)),
-                if (time.isNotEmpty) Positioned(left: 8, top: 8, child: Pill(time, color: kBlue, size: 11)),
-                if (progress > 0) Positioned(left: 0, right: 0, bottom: 0, child: ProgressLine(progress)),
-              ]),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: on ? kInk : kText)),
-          if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted, fontSize: 11.5)),
-        ]),
-      ),
-    );
-  }
-}
-
 class ChannelCard extends StatelessWidget {
   final Item item;
   final VoidCallback onTap;
@@ -627,10 +553,6 @@ void toast(BuildContext context, String msg) {
     ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 3)));
 }
 
-String hostOf(String url) => Uri.tryParse(url)?.host ?? url;
-
-// gardé pour les usages futurs (en-têtes vidéo)
-const kVideoHeaders = {'User-Agent': kUserAgent};
 
 /// Option à choisir (remplace les « chips ») : toujours lisible à la télécommande.
 ///  • choisie : bleu plein, texte blanc gras et coche ✓ ;

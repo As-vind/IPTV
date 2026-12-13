@@ -42,6 +42,17 @@ const List<String> kAvatarEmojis = ['', '🦤', '🦁', '🐯', '🦊', '🐼', 
 
 // ---------------------------------------------------------------- isolats
 /// Lecture du cache d'une source entièrement hors de l'écran principal (lecture + décodage en une fois).
+Map<String, dynamic> _readGuide(String path) =>
+    Map<String, dynamic>.from(_u8json.convert(File(path).readAsBytesSync()) as Map);
+
+Map<String, dynamic> _parseAndSaveGuide((List<int>, String) a) {
+  final g = parseXmltv(a.$1);
+  File(a.$2).writeAsStringSync(jsonEncode(g));
+  return g;
+}
+
+final _u8json = const Utf8Decoder(allowMalformed: true).fuse(const JsonDecoder());
+
 (List<Item>, String) _loadCache(String path) {
   final raf = File(path).openSync();
   try {
@@ -61,13 +72,13 @@ const List<String> kAvatarEmojis = ['', '🦤', '🦁', '🐯', '🦊', '🐼', 
     final pend = BytesBuilder(copy: false);
     void line(List<int> b) {
       if (b.isEmpty) return;
-      final m = jsonDecode(utf8.decode(b, allowMalformed: true));
-      if (m is! Map) return;
+      final m = _u8json.convert(b); // octets → JSON directement, sans texte intermédiaire
+      if (m is! Map<String, dynamic>) return;
       if (head) {
         head = false;
         info = '${m['info'] ?? ''}';
       } else {
-        its.add(Item.fromJson(Map<String, dynamic>.from(m)));
+        its.add(Item.fromJson(m));
       }
     }
 
@@ -95,10 +106,16 @@ const List<String> kAvatarEmojis = ['', '🦤', '🦁', '🐯', '🦊', '🐼', 
   }
 }
 
+/// Accès pour les tests et les mesures de performance.
+@visibleForTesting
+(List<Item>, String) loadCacheFile(String path) => _loadCache(path);
+@visibleForTesting
+void saveCacheFile(String path, String info, List<Item> its) => _saveCache(path, info, its);
+
 /// Enregistre la liste d'une source : écrite fiche par fiche dans un fichier temporaire puis renommée
 /// (jamais de gros bloc en mémoire, et jamais de cache à moitié écrit si l'appareil s'éteint).
 void _saveCache(String path, String info, List<Item> its) {
-  final tmp = File('$path.tmp');
+  final tmp = File('$path.${pid}_${DateTime.now().microsecondsSinceEpoch}.tmp'); // nom unique : deux écritures ne se mélangent jamais
   final raf = tmp.openSync(mode: FileMode.write);
   try {
     raf.writeStringSync('${jsonEncode({'v': 2, 'info': info})}\n');
@@ -201,7 +218,7 @@ Future<RefreshOut> refreshWorker(Map<String, dynamic> a) async {
     final loc = '${src['url']}'.trim();
     if (RegExp(r'^https?://', caseSensitive: false).hasMatch(loc)) {
       // téléchargée directement dans un fichier (pas de double copie en mémoire), puis analysée
-      final tmp = '$cachePath.m3u.tmp';
+      final tmp = '$cachePath.${pid}_${DateTime.now().microsecondsSinceEpoch}.m3u.tmp';
       try {
         await downloadToFile(loc, tmp);
         (its, head) = _parseM3uFile(tmp);
@@ -229,12 +246,18 @@ Future<RefreshOut> refreshWorker(Map<String, dynamic> a) async {
 Prepared prepareLibrary((List<Item>, bool, Set<String>, bool) a) {
   final (raw, kids, hidden, dedupe) = a;
   var its = raw;
-  if (kids) its = raw.where((i) => !adultRe.hasMatch('${i.group} ${i.name}')).toList();
+  if (kids) {
+    // la catégorie est testée une fois par catégorie (quelques dizaines), le titre seulement si besoin
+    final adultGroup = <String, bool>{};
+    its = raw.where((i) => !(adultGroup.putIfAbsent(i.group, () => adultRe.hasMatch(i.group)) || adultRe.hasMatch(i.name))).toList();
+  }
   if (hidden.isNotEmpty) its = its.where((i) => !hidden.contains(i.group)).toList();
   if (dedupe) its = groupVariants(its);
   final byKind = <String, List<Item>>{'live': [], 'movie': [], 'series': []};
   final byUrl = <String, Item>{};
   final titles = <String, Map<String, List<Item>>>{'movie': {}, 'series': {}};
+  final pretty = <String, String>{}; // nom affiché de chaque catégorie, calculé une seule fois
+  String pg(String g) => pretty.putIfAbsent(g, () => prettyGroup(g));
   for (final it in its) {
     byUrl[it.url] = it;
     if (it.kind == 'movie' || it.kind == 'series') {
@@ -244,12 +267,13 @@ Prepared prepareLibrary((List<Item>, bool, Set<String>, bool) a) {
       it.q = norm('${it.name} $t');
       final rv = double.tryParse(it.rating);
       it.ratingStr = (rv != null && rv > 0) ? (rv > 10 ? rv / 10 : rv).toStringAsFixed(1) : '';
-      it.sub = [it.year, prettyGroup(it.group)].where((e) => e.isNotEmpty).join(' · ');
+      final g = pg(it.group);
+      it.sub = it.year.isEmpty ? g : (g.isEmpty ? it.year : '${it.year} · $g');
       titles[it.kind]!.putIfAbsent(titleKey(t), () => []).add(it);
     } else {
       it.title = it.grouped ? displayName(it.name) : stripLeadTags(it.name);
       it.q = norm('${it.name} ${it.title}');
-      it.sub = prettyGroup(it.group);
+      it.sub = pg(it.group);
     }
     byKind.putIfAbsent(it.kind, () => []).add(it);
   }
@@ -300,6 +324,7 @@ class AppState extends ChangeNotifier {
   String? error;
   int libVersion = 0;
   final Set<String> _retried = {};
+  final Set<String> _refreshing = {};
 
   Map<String, dynamic>? currentSource;
   late StreamStats stats;
@@ -315,13 +340,34 @@ class AppState extends ChangeNotifier {
   final Map<String, Map<String, dynamic>> guides = {};
   final Map<String, Future<void>> _guideLoading = {};
   AdminServer? admin;
-  Timer? _maintT; // ignore: unused_field
+  Timer? _maintT;
+
+  @override
+  void dispose() {
+    // minuteries, écoute du cycle de vie et journal arrêtés proprement (tests, redémarrage du moteur)
+    _flushSave();
+    _life?.dispose();
+    _maintT?.cancel();
+    _idleT?.cancel();
+    try {
+      _logRaf?.closeSync();
+    } catch (_) {}
+    _logRaf = null;
+    super.dispose();
+  }
   /// Liste complète (avant catégories masquées et regroupement) : administration web.
   List<Item> get rawItems => _raw;
   Map<String, dynamic>? profile;
   Set<String> favorites = {};
 
   final Map<String, Map<String, dynamic>> _metaMem = {};
+
+  /// Fiches gardées en mémoire : 600 au plus (les plus anciennes sortent ; elles restent sur le disque).
+  void _memPut(String key, Map<String, dynamic> m) {
+    _metaMem.remove(key);
+    _metaMem[key] = m;
+    if (_metaMem.length > 600) _metaMem.remove(_metaMem.keys.first);
+  }
   final Map<String, List<Map<String, dynamic>>> _listMem = {};
   final Map<String, Future<List<Map<String, dynamic>>>> _listPending = {};
   late final DownloadManager downloads = DownloadManager(this);
@@ -341,7 +387,8 @@ class AppState extends ChangeNotifier {
       final j = File('${_dir.path}/journal.log');
       if (await j.exists()) {
         final lines = await j.readAsLines();
-        appLog.addAll(lines.skip(lines.length > 300 ? lines.length - 300 : 0));
+        // anciennes lignes : identifiants masqués (journaux écrits par les versions précédentes)
+        appLog.addAll(lines.skip(lines.length > 300 ? lines.length - 300 : 0).map(redact));
       }
     } catch (_) {}
     _session = SessionGuard(_dir);
@@ -355,8 +402,14 @@ class AppState extends ChangeNotifier {
         '${sys.totalMb > 0 ? '${sys.totalMb} Mo de mémoire (${sys.availMb} Mo libres)' : ''}${sys.lowRam ? ', appareil « faible mémoire »' : ''}');
     _session!.mark(open: true, page: currentPage);
     _life = AppLifecycleListener(
-      onHide: () => _session?.mark(open: false, page: currentPage),
-      onPause: () => _session?.mark(open: false, page: currentPage),
+      onHide: () {
+        _session?.mark(open: false, page: currentPage);
+        _flushSave(); // l'appli peut être tuée en arrière-plan : rien ne doit rester en attente
+      },
+      onPause: () {
+        _session?.mark(open: false, page: currentPage);
+        _flushSave();
+      },
       onShow: () => _session?.mark(open: true, page: currentPage),
       onResume: () => _session?.mark(open: true, page: currentPage),
       onDetach: () => _session?.mark(open: false, page: currentPage),
@@ -408,6 +461,7 @@ class AppState extends ChangeNotifier {
 
   // ------------------------------------------------------------ bibliothèque locale (Jellyfin), séparée de l'IPTV
   List<Item> localItems = [];
+  Map<String, Map<String, List<Item>>> _localTitles = {'movie': {}, 'series': {}};
   Map<String, List<Item>> localByKind = {'movie': [], 'series': []};
   bool localLoading = false;
   List<Map<String, dynamic>> get iptvSources => sources.where((x) => x['type'] != 'jellyfin').toList();
@@ -460,16 +514,25 @@ class AppState extends ChangeNotifier {
     }
     // même préparation que la liste IPTV (titre propre, année, recherche) + filtre du profil enfant
     final raw = [for (final l in per.values) ...l];
-    final prep = raw.isEmpty
-        ? null
-        : await compute(prepareLibrary, (raw, profile?['kids'] == true, <String>{}, false));
+    Prepared? prep;
+    try {
+      prep = raw.isEmpty ? null : await compute(prepareLibrary, (raw, profile?['kids'] == true, <String>{}, false));
+    } catch (e) {
+      log('⚠ Jellyfin : préparation impossible : $e');
+    }
     if (tok != _localTok) return;
+    if (prep == null && raw.isNotEmpty) {
+      localLoading = false; // jamais bloqué en « chargement » (sinon plus aucune actualisation automatique)
+      notifyListeners();
+      return;
+    }
     final all = prep?.items ?? const <Item>[];
     localItems = all;
     localByKind = {
       'movie': prep?.byKind['movie'] ?? [],
       'series': prep?.byKind['series'] ?? [],
     };
+    _localTitles = prep?.titles ?? {'movie': {}, 'series': {}};
     for (final it in all) {
       byUrl[it.url] = it;
     }
@@ -485,7 +548,6 @@ class AppState extends ChangeNotifier {
   String get userTmdbKey => '${cfg['tmdb_key'] ?? ''}';
   String get tmdbKey => userTmdbKey.trim().isNotEmpty ? userTmdbKey.trim() : kTmdbBuiltin;
   int get bufferMin => (cfg['buffer_min'] as num?)?.toInt() ?? 0;
-  int get liveCacheSecs => (cfg['live_cache'] as num?)?.toInt() ?? 3;
   Directory get dataDir => _dir;
 
   /// Téléchargements hors ligne (retirés de la version App Store : règle 5.2.3 d'Apple).
@@ -507,6 +569,11 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic> get pdata => _pd('${profile?['id'] ?? 'p1'}');
   Map<String, dynamic> get progress => pdata['progress'] as Map<String, dynamic>;
   Map<String, dynamic> get liveHist => pdata['live_hist'] as Map<String, dynamic>;
+
+  /// Enregistre tout de suite ce qui attendait (passage en arrière-plan, fermeture).
+  void _flushSave() {
+    if (_saveTimer?.isActive ?? false) save(now: true);
+  }
 
   void save({bool now = false}) {
     if (profile != null) pdata['favorites'] = favorites.toList()..sort();
@@ -595,6 +662,8 @@ class AppState extends ChangeNotifier {
         final sw = Stopwatch()..start();
         final (its, info, prep) =
             await compute(_loadPrepared, (f.path, profile?['kids'] == true, _hiddenSet(), pset['dedupe'] != false));
+        // entre-temps l'utilisateur a choisi une autre source : on n'écrase pas sa liste
+        if (currentSource?['id'] != sid) return;
         _install(its, info, prep);
         log('Liste « ${src['name']} » ouverte depuis le cache en ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s (${its.length} éléments)');
         loading = false;
@@ -611,6 +680,11 @@ class AppState extends ChangeNotifier {
         }
         return;
       } catch (_) {}
+    }
+    // une seule actualisation à la fois par source (boutons Actualiser répétés, actualisation automatique…)
+    if (!_refreshing.add(sid)) {
+      log('Actualisation de « ${src['name']} » déjà en cours');
+      return;
     }
     if (changed) _applyLibrary([], '');
     loading = true;
@@ -649,17 +723,12 @@ class AppState extends ChangeNotifier {
           _install(res.raw, res.info, prep);
           log('Actualisation en ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s : ${res.count} éléments'
               '${before > 0 ? ' (${res.count - before >= 0 ? '+' : ''}${res.count - before})' : ''}');
-          if (src['type'] == 'jellyfin') {
-            final urls = [for (final i in res.raw) if (i.logo.isNotEmpty) i.logo];
-            unawaited(DiskImage.prefetch(urls, parallel: 6, max: 3000).then((n) {
-              if (n > 0) log('Jellyfin : $n jaquettes mises en cache');
-            }));
-          }
         }
       }
     } catch (e) {
-      error = 'Impossible de charger « ${src['name']} » : $e';
+      error = 'Impossible de charger « ${src['name']} » : ${redact('$e')}';
     } finally {
+      _refreshing.remove(sid);
       loading = false;
       ready = true;
       notifyListeners();
@@ -671,9 +740,6 @@ class AppState extends ChangeNotifier {
     save();
     setSource(src['id'] as String, force: true);
   }
-
-  /// Vrai si [sid] est un serveur Jellyfin (bibliothèque locale).
-  bool isLocalSource(String sid) => sources.any((x) => x['id'] == sid && x['type'] == 'jellyfin');
 
   Future<void> deleteSource(String sid) async {
     sources.removeWhere((s) => s['id'] == sid);
@@ -783,8 +849,7 @@ class AppState extends ChangeNotifier {
     // pas dans la liste IPTV : peut-être dans Jellyfin (bibliothèque locale)
     for (final t in [title, original]) {
       if (t.isEmpty) continue;
-      final k = titleKey(t);
-      final hits = (localByKind[kind] ?? const <Item>[]).where((i) => titleKey(i.title) == k).toList();
+      final hits = _localTitles[kind]?[titleKey(t)] ?? const <Item>[]; // index préparé : pas de parcours complet
       if (hits.isEmpty) continue;
       return hits.firstWhere((x) => year.isNotEmpty && x.year == year, orElse: () => hits.first);
     }
@@ -1031,7 +1096,7 @@ class AppState extends ChangeNotifier {
           m = await _computeMeta(item);
           await f.writeAsString(jsonEncode(m));
         }
-        _metaMem[key] = m;
+        _memPut(key, m);
         _indexCast(item, m);
         if (stale) {
           unawaited(() async {
@@ -1039,7 +1104,7 @@ class AppState extends ChangeNotifier {
               final fresh = await _computeMeta(item);
               if (fresh['_tmdb'] != 'fail') {
                 await f.writeAsString(jsonEncode(fresh));
-                _metaMem[key] = fresh;
+                _memPut(key, fresh);
               }
             } catch (_) {}
           }());
@@ -1100,7 +1165,7 @@ class AppState extends ChangeNotifier {
         m = await personMeta(tmdbKey, lang, id: id, name: name);
         if (m != null) await f.writeAsString(jsonEncode(m));
       }
-      if (m != null) _metaMem[key] = m;
+      if (m != null) _memPut(key, m);
       return m;
     } catch (_) {
       return null;
@@ -1158,13 +1223,13 @@ class AppState extends ChangeNotifier {
       try {
         final f = File('${_dir.path}/epg/$sid.json');
         if (!force && await f.exists() && DateTime.now().difference(await f.lastModified()).inHours < 12) {
-          guides[sid] = Map<String, dynamic>.from(jsonDecode(await f.readAsString()) as Map);
+          // lecture + décodage hors de l'écran principal (fichier de plusieurs Mo : sinon l'image se fige)
+          guides[sid] = await compute(_readGuide, f.path);
           return;
         }
         final bytes = await getBytes(epgUrl(src), timeout: const Duration(seconds: 180));
-        final g = await compute(parseXmltv, bytes);
         await f.parent.create(recursive: true);
-        await f.writeAsString(jsonEncode(g));
+        final g = await compute(_parseAndSaveGuide, (bytes, f.path)); // analyse + enregistrement dans l'isolat
         guides[sid] = g;
         log('Guide TV chargé : ${(g['progs'] as Map).length} chaînes');
       } catch (e) {
@@ -1226,20 +1291,39 @@ class AppState extends ChangeNotifier {
 
   Prof get prof => effectiveProfile(pset, cfg, hwTier);
 
+  RandomAccessFile? _logRaf;
+  int _logBytes = -1;
+
+  /// Ajoute une ligne au journal (identifiants masqués). Écrite tout de suite sur le disque, pour que les
+  /// dernières lignes survivent à une fermeture brutale — mais en un seul accès disque (fichier gardé ouvert).
   void log(String m) {
     final n = DateTime.now();
     String two(int x) => x.toString().padLeft(2, '0');
-    final line = '${two(n.day)}/${two(n.month)} ${two(n.hour)}:${two(n.minute)}:${two(n.second)}  $m';
+    final line = '${two(n.day)}/${two(n.month)} ${two(n.hour)}:${two(n.minute)}:${two(n.second)}  ${redact(m)}';
     appLog.add(line);
     if (appLog.length > 400) appLog.removeRange(0, appLog.length - 400);
     try {
-      final j = File('${_dir.path}/journal.log');
-      if (j.existsSync() && j.lengthSync() > 300000) {
-        j.writeAsStringSync('${appLog.join('\n')}\n');
-      } else {
-        j.writeAsStringSync('$line\n', mode: FileMode.append);
+      final path = '${_dir.path}/journal.log';
+      if (_logRaf == null) {
+        final f = File(path);
+        _logBytes = f.existsSync() ? f.lengthSync() : 0;
+        _logRaf = f.openSync(mode: FileMode.append);
       }
-    } catch (_) {}
+      if (_logBytes > 300000) {
+        // le journal est réécrit avec les 400 dernières lignes seulement
+        _logRaf!.closeSync();
+        final txt = '${appLog.join('\n')}\n';
+        File(path).writeAsStringSync(txt);
+        _logBytes = txt.length;
+        _logRaf = File(path).openSync(mode: FileMode.append);
+        return;
+      }
+      final b = '$line\n';
+      _logRaf!.writeStringSync(b);
+      _logBytes += b.length;
+    } catch (_) {
+      _logRaf = null;
+    }
   }
 
   /// Page affichée (notée pour savoir où une éventuelle fermeture inattendue s'est produite).
@@ -1267,12 +1351,17 @@ class AppState extends ChangeNotifier {
         if (k != null) km[u] = k;
       }
     }
-    final (favs, newmap, n) = remapUrls(favorites.toList()..sort(), km, items);
-    if (n > 0) {
-      favorites = favs.toSet();
-      log('$n favori(s) retrouvé(s) après l\'actualisation de la liste');
+    // tous les favoris sont encore là (cas normal) : pas de recherche sur toute la liste
+    if (favorites.any((u) => !byUrl.containsKey(u))) {
+      final (favs, newmap, n) = remapUrls(favorites.toList()..sort(), km, items);
+      if (n > 0) {
+        favorites = favs.toSet();
+        log('$n favori(s) retrouvé(s) après l\'actualisation de la liste');
+      }
+      cfg['fav_keys'] = {...km, ...newmap};
+    } else {
+      cfg['fav_keys'] = km;
     }
-    cfg['fav_keys'] = {...km, ...newmap};
     final alias = <String, String>{};
     for (final it in byKind['live'] ?? const <Item>[]) {
       for (final v in it.variants) {
@@ -1373,6 +1462,7 @@ class AppState extends ChangeNotifier {
     if (profile != null) pdata['favorites'] = favorites.toList()..sort();
     final d = Map<String, dynamic>.from(jsonDecode(jsonEncode(cfg)) as Map);
     d.remove('stream_stats');
+    d.remove('admin'); // le code PIN de l'administration ne sort pas dans les sauvegardes (il est conservé à la restauration)
     d['_backup'] = {'app': kAppTitle, 'version': kAppVersion, 'date': DateTime.now().toIso8601String()};
     return d;
   }
@@ -1380,6 +1470,11 @@ class AppState extends ChangeNotifier {
   Future<void> restore(Map<String, dynamic> data) async {
     if (data['sources'] is! List || data['profiles'] is! List) {
       throw const FormatException("ce fichier n'est pas une sauvegarde d'IPTV Player");
+    }
+    // identifiants de sources contrôlés (ils sont réutilisés dans des noms de fichiers et la page d'administration)
+    for (final src in (data['sources'] as List).whereType<Map>()) {
+      final id = '${src['id'] ?? ''}';
+      if (!RegExp(r'^[A-Za-z0-9_-]{1,64}$').hasMatch(id)) throw const FormatException('sauvegarde invalide (identifiant de source)');
     }
     final keepAdmin = cfg['admin'];
     final keepStats = cfg['stream_stats'];
@@ -1469,12 +1564,6 @@ class AppState extends ChangeNotifier {
 
   void setBufferMin(int v) {
     cfg['buffer_min'] = v;
-    save();
-    notifyListeners();
-  }
-
-  void setLiveCache(int v) {
-    cfg['live_cache'] = v;
     save();
     notifyListeners();
   }

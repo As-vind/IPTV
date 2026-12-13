@@ -27,6 +27,40 @@ String _strip(String s) {
   return s.substring(a, b);
 }
 
+/// Nom après la première virgule hors attributs (même résultat que retirer les attributs puis couper à la virgule,
+/// sans recopier toute la ligne).
+String _extinfName(String body, List<RegExpMatch> ms) {
+  var pos = 0, ci = -1, after = 0;
+  for (var k = 0; k < ms.length && ci < 0; k++) {
+    final c = body.indexOf(',', pos);
+    if (c >= 0 && c < ms[k].start) {
+      ci = c;
+      after = k;
+    } else {
+      pos = ms[k].end;
+    }
+  }
+  if (ci < 0) {
+    ci = body.indexOf(',', pos);
+    after = ms.length;
+  }
+  if (ci < 0) return '';
+  if (after >= ms.length) return body.substring(ci + 1).trim();
+  // rare : des attributs après le nom → on les retire comme avant
+  return body.substring(ci + 1).replaceAll(_attrRe, '').trim();
+}
+
+/// Un titre peut-il contenir « S01E02 » ? (évite l'expression coûteuse sur la grande majorité des films)
+bool _maybeEpisode(String n) {
+  for (var i = 0; i + 1 < n.length; i++) {
+    final c = n.codeUnitAt(i);
+    if ((c == 83 || c == 115) && _isDigit(n.codeUnitAt(i + 1))) return true; // S/s + chiffre
+  }
+  return false;
+}
+
+bool _isDigit(int c) => c >= 48 && c <= 57;
+
 /// Fonction de premier niveau : utilisable dans un isolat (compute).
 List<Item> parseM3u(String text) {
   final items = <Item>[];
@@ -40,12 +74,11 @@ List<Item> parseM3u(String text) {
       final idx = line.indexOf(':');
       final body = idx >= 0 ? line.substring(idx + 1) : '';
       final attrs = <String, String>{};
-      for (final m in _attrRe.allMatches(body)) {
+      final ms = _attrRe.allMatches(body).toList();
+      for (final m in ms) {
         attrs[m.group(1)!.toLowerCase()] = m.group(2)!;
       }
-      final rest = body.replaceAll(_attrRe, '');
-      final ci = rest.indexOf(',');
-      final name = ci >= 0 ? rest.substring(ci + 1).trim() : '';
+      final name = _extinfName(body, ms);
       cur = {
         'name': name.isNotEmpty ? name : (attrs['tvg-name'] ?? ''),
         'logo': attrs['tvg-logo'] ?? attrs['logo'] ?? '',
@@ -78,7 +111,7 @@ List<Item> groupM3uSeries(List<Item> items) {
   final series = <String, Item>{};
   for (final it in items) {
     if (it.kind == 'series' || it.kind == 'movie') {
-      final m = _epRe.firstMatch(it.name);
+      final m = _maybeEpisode(it.name) ? _epRe.firstMatch(it.name) : null;
       if (m != null && _strip(m.group(1)!).isNotEmpty) {
         final show = _strip(m.group(1)!);
         final key = '${titleKey(cleanTitle(show).$1)}|${it.group}';

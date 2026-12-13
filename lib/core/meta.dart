@@ -94,11 +94,20 @@ class Tmdb {
   }
 }
 
-String _yt(dynamic key) {
-  final k = '${key ?? ''}';
+/// Lien de bande-annonce : seulement YouTube en https (un serveur IPTV ne peut pas faire ouvrir n'importe quelle page).
+String trailerUrl(dynamic key) {
+  final k = '${key ?? ''}'.trim();
   if (k.isEmpty) return '';
-  return k.startsWith('http') ? k : 'https://www.youtube.com/watch?v=$k';
+  if (!k.startsWith('http')) {
+    return RegExp(r'^[A-Za-z0-9_-]{6,20}$').hasMatch(k) ? 'https://www.youtube.com/watch?v=$k' : '';
+  }
+  final u = Uri.tryParse(k);
+  const ok = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'};
+  if (u == null || !ok.contains(u.host.toLowerCase())) return '';
+  return u.replace(scheme: 'https').toString();
 }
+
+String _yt(dynamic key) => trailerUrl(key);
 
 List<String> _splitList(dynamic s) {
   if (s is List) return s.map((e) => '$e'.trim()).where((e) => e.isNotEmpty).toList();

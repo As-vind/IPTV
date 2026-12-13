@@ -134,8 +134,10 @@ class _MetaBuilderState extends State<MetaBuilder> {
     final s = AppScope.read(context);
     _m = s.metaNow(it);
     if (_m == null) {
+      final url = it.url;
       s.meta(it).then((m) {
-        if (mounted && m != null) setState(() => _m = m);
+        // réponse arrivée trop tard (la carte montre déjà un autre titre) : ignorée
+        if (mounted && m != null && widget.item?.url == url) setState(() => _m = m);
       });
     }
   }
@@ -230,7 +232,8 @@ class OctoCard extends StatelessWidget {
     );
   }
 
-  double get _dpr => 2.0;
+  // densité réelle de l'écran (1 sur une box 720p : jaquettes décodées 2× plus petites qu'avant)
+  double get _dpr => WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio.clamp(1.0, 3.0);
 
   Widget _img(String url, Size sz, {BoxFit fit = BoxFit.cover, String fallback = '', Widget Function()? alt}) => SizedBox(
         width: sz.width,

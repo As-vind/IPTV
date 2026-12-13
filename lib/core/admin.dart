@@ -22,6 +22,18 @@ class AdminServer {
   String pin = '';
   final Map<String, DateTime> tokens = {};
   final Map<String, (int, DateTime)> _fails = {};
+  final List<DateTime> _globalFails = [];
+  DateTime _globalLock = DateTime(0);
+
+  /// Comparaison en temps constant (la durée ne révèle pas combien de chiffres sont bons).
+  static bool _sameCode(String a, String b) {
+    if (a.length != b.length || b.isEmpty) return false;
+    var d = 0;
+    for (var i = 0; i < a.length; i++) {
+      d |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return d == 0;
+  }
   List<String> urls = [];
   String? _html;
 
@@ -108,12 +120,17 @@ class AdminServer {
         if (f != null && f.$2.isAfter(DateTime.now())) {
           return await _send(rq, 429, {'error': 'trop d’essais, réessayez dans 30 s'});
         }
+        // limite globale (toutes adresses confondues) : empêche de deviner le PIN depuis plusieurs appareils
+        if (_globalLock.isAfter(DateTime.now())) {
+          return await _send(rq, 429, {'error': 'trop d’essais, administration bloquée 10 min'});
+        }
         String code = '';
         try {
           code = '${(jsonDecode(utf8.decode(await _body(rq, 4096))) as Map)['pin'] ?? ''}';
         } catch (_) {}
-        if (code.length == pin.length && code == pin) {
+        if (_sameCode(code, pin)) {
           _fails.remove(key);
+          _globalFails.clear();
           final r = Random.secure();
           final tok = base64Url.encode(List.generate(24, (_) => r.nextInt(256)));
           tokens[tok] = DateTime.now().add(const Duration(hours: 12));
@@ -122,6 +139,16 @@ class AdminServer {
         }
         final n = (f?.$1 ?? 0) + 1;
         _fails[key] = (n, n >= 5 ? DateTime.now().add(const Duration(seconds: 30)) : DateTime.now());
+        if (_fails.length > 500) _fails.clear(); // pas de croissance sans limite
+        final now = DateTime.now();
+        _globalFails
+          ..add(now)
+          ..removeWhere((t) => now.difference(t) > const Duration(minutes: 10));
+        if (_globalFails.length >= 20) {
+          _globalLock = now.add(const Duration(minutes: 10));
+          _globalFails.clear();
+          s.log('⚠ Trop de codes PIN incorrects : administration bloquée 10 minutes');
+        }
         s.log('Code PIN incorrect depuis ${ip.address}');
         return await _send(rq, 401, {'error': 'code PIN incorrect'});
       }
