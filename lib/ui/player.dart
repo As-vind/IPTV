@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -9,6 +10,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'exo.dart';
 
 import '../core/channels.dart';
+import '../core/desktop.dart';
 import '../core/jellyfin.dart';
 import '../core/models.dart';
 import '../core/net.dart';
@@ -196,6 +198,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   (int, double)? _cpuPrev;
   double? _cpuPct;
 
+  bool _wasFullScreen = false;
+
   PlayItem get _cur => widget.items[_index];
   bool get _live => _cur.kind == 'live';
 
@@ -203,6 +207,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    if (isDesktop) {
+      // ordinateur : la vidéo passe en plein écran (réglable), la fenêtre est rendue telle quelle à la sortie
+      _wasFullScreen = Desktop.isFullScreen;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _s.pset['pc_fullscreen'] != false) Desktop.setFullScreen(true);
+      });
+    }
     _subs.addAll([
       _player.stream.position.listen((p) {
         if (_exo != null) return;
@@ -929,6 +940,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   KeyEventResult _onKey(FocusNode n, KeyEvent e) {
     if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
     final k = e.logicalKey;
+    if (isDesktop && e is KeyDownEvent && k == LogicalKeyboardKey.keyF) {
+      Desktop.toggleFullScreen();
+      return KeyEventResult.handled;
+    }
     if (!_showUi && k != LogicalKeyboardKey.goBack && k != LogicalKeyboardKey.escape) {
       if (_live && (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.channelUp)) {
         _prev();
@@ -1106,6 +1121,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _player.dispose();
     _focus.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    if (isDesktop && !_wasFullScreen) Desktop.setFullScreen(false);
     WidgetsBinding.instance.addPostFrameCallback((_) => _s.touch());
     super.dispose();
   }
@@ -1145,6 +1161,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           behavior: HitTestBehavior.opaque,
           onTap: () => _showUi ? setState(() => _showUi = false) : _poke(),
           onDoubleTapDown: (d) {
+            // souris : double-clic = plein écran, comme dans les lecteurs vidéo d'ordinateur
+            if (isDesktop && d.kind == PointerDeviceKind.mouse) {
+              Desktop.toggleFullScreen();
+              return;
+            }
             if (_live) return;
             final w = MediaQuery.sizeOf(context).width;
             _seekRel(d.localPosition.dx < w / 2 ? -10 : 10);
@@ -1283,6 +1304,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           _btn(Icons.subtitles, () => _pickTrack(false), size: 24, tip: 'Sous-titres'),
                           _btn(Icons.tune, _tune, size: 24, tip: 'Image et son'),
                           _btn(Icons.insights, () => setState(() => _showDiag = !_showDiag), size: 24, tip: 'Diagnostic'),
+                          if (isDesktop)
+                            _btn(Desktop.isFullScreen ? Icons.fullscreen_exit : Icons.fullscreen, () {
+                              Desktop.toggleFullScreen();
+                              setState(() {});
+                            }, size: 24, tip: 'Plein écran (F)'),
                         ]),
                       ),
                       const SizedBox(height: 6),

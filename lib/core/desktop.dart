@@ -1,0 +1,54 @@
+// Ordinateur (Windows, Mac, Linux) : fenêtre, plein écran, listes M3U déposées ou ouvertes avec l'application.
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:window_manager/window_manager.dart';
+
+/// Vrai sur Windows, Mac et Linux (version de bureau, même code que l'application mobile).
+bool get isDesktop => Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+
+/// Extensions reconnues comme listes de chaînes (glisser-déposer, « Ouvrir avec »).
+final playlistFileRe = RegExp(r'\.(m3u8?|txt)$', caseSensitive: false);
+
+/// Fichiers de liste passés au lancement (double-clic sur un .m3u, « Ouvrir avec IPTV Player »).
+List<String> playlistArgs(List<String> args) =>
+    [for (final a in args) if (playlistFileRe.hasMatch(a) && File(a).existsSync()) a];
+
+class Desktop {
+  Desktop._();
+  static Window? _win;
+
+  static Future<void> init() async {
+    if (!isDesktop) return;
+    try {
+      _win = WindowManager.instance.getCurrent();
+      _win?.minimumSize = const Size(720, 480).toNative();
+    } catch (_) {
+      // sans le module de fenêtre, l'application marche quand même (sans plein écran)
+      _win = null;
+    }
+  }
+
+  static bool get isFullScreen {
+    try {
+      return _win?.isFullScreen ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static void setFullScreen(bool on) {
+    try {
+      if (_win != null && _win!.isFullScreen != on) _win!.isFullScreen = on;
+    } catch (_) {}
+  }
+
+  static void toggleFullScreen() => setFullScreen(!isFullScreen);
+
+  /// F11 bascule le plein écran partout dans l'application.
+  static bool onKey(KeyEvent e) {
+    if (_win == null || e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.f11) return false;
+    toggleFullScreen();
+    return true;
+  }
+}

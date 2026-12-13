@@ -224,36 +224,8 @@ jobs:
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" $AUTH | tail -60
 
-  windows:
-    name: Windows (zip d'installation)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Vérification Python
-        run: python3 -m py_compile windows/*.py
-      - name: Paquet
-        env:
-          TMDB_KEY: ${{ secrets.TMDB_KEY }}
-        run: |
-          D="IPTV Player - Installation"
-          mkdir -p "build/$D" dist
-          find windows -maxdepth 1 -type f ! -name "*.pyc" -exec cp -t "build/$D/" {} +
-          if [ -n "$TMDB_KEY" ]; then
-            python3 - <<'PY'
-          import os
-          p = "build/IPTV Player - Installation/iptv_player.py"
-          s = open(p, encoding="utf-8").read().replace("__TMDB_KEY__", os.environ["TMDB_KEY"].strip(), 1)
-          open(p, "w", encoding="utf-8").write(s)
-          PY
-          fi
-          cd build && zip -qr "../dist/IPTV-Player-${APP_VERSION}.${{ github.run_number }}-Windows.zip" "$D"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: dist/*.zip
-
   desktop-windows:
-    name: Windows (application, même code qu'Android)
+    name: Windows (installateur et version portable)
     needs: verification
     runs-on: windows-latest
     defaults:
@@ -261,6 +233,11 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      # l'image Windows récente n'a plus « unzip », dont l'installation de Flutter a besoin
+      - name: Outils (unzip, Inno Setup)
+        run: |
+          command -v unzip || choco install unzip -y --no-progress
+          [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -282,11 +259,15 @@ jobs:
           D="IPTV Player ${APP_VERSION}.${{ github.run_number }}"
           mkdir -p "pkg/$D" dist
           cp -r build/windows/x64/runner/Release/. "pkg/$D/"
-          cd pkg && 7z a -tzip "../dist/IPTV-Player-${APP_VERSION}.${{ github.run_number }}-Windows-App.zip" "$D" > /dev/null
+          (cd pkg && 7z a -tzip "../dist/IPTV-Player-${APP_VERSION}.${{ github.run_number }}-Windows-Portable.zip" "$D" > /dev/null)
+      - name: Installateur
+        run: |
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q "-DAppVersion=${APP_VERSION}.${{ github.run_number }}" tool/windows_installer.iss
+          ls -la dist
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows
-          path: dist/*.zip
+          path: dist/*
 
   desktop-macos:
     name: Mac (application, même code qu'Android)
@@ -322,8 +303,9 @@ jobs:
 
   publication:
     name: Publication
-    needs: [android, ios, android-store, ios-store, windows, desktop-windows, desktop-macos]
-    if: always() && needs.android.result == 'success'
+    needs: [android, ios, android-store, ios-store, desktop-windows, desktop-macos]
+    # publication seulement depuis main (une compilation lancée à la main sur une autre branche ne publie rien)
+    if: always() && needs.android.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -339,11 +321,11 @@ jobs:
 
             - **Android / Android TV** : téléchargez le fichier `.apk` et ouvrez-le sur l'appareil
               (autorisez l'installation d'applications inconnues si demandé).
-            - **Windows (nouvelle application, même code que la version Android)** : téléchargez `…-Windows-App.zip`,
-              décompressez-le puis lancez `IPTV-Player.exe` (en test).
-            - **Windows (ancienne version)** : téléchargez `…-Windows.zip`, décompressez-le puis double-cliquez sur `Installer.bat`.
+            - **Windows** : téléchargez `…-Windows-Setup.exe` et lancez-le (aucun droit administrateur demandé).
+              Il remplace l'ancienne version et reprend ses sources, profils et favoris.
+              Sans installation : `…-Windows-Portable.zip`, à décompresser, puis lancez `IPTV-Player.exe`.
             - **Mac** : téléchargez `…-Mac.zip`, décompressez-le, glissez « IPTV Player » dans Applications puis,
-              la première fois, clic droit → Ouvrir (application non signée par Apple) (en test).
+              la première fois, clic droit → Ouvrir (application non signée par Apple).
             - **iPad / iPhone** : le fichier `.ipa` (s'il est présent) s'installe avec Sideloadly ou AltStore
               en le signant avec votre identifiant Apple.
           files: dist/*

@@ -1,4 +1,4 @@
-// Fonctions avancées (sans interface), identiques à la version Windows (windows/iptv_plus.py) :
+// Fonctions avancées (sans interface) :
 // regroupement des chaînes et qualités, stabilité des flux, choix de la qualité, profils de lecture,
 // réglages, guide TV XMLTV, nettoyage du cache.
 import 'dart:convert';
@@ -369,6 +369,7 @@ const List<Setting> kSettings = [
     ('sd', 'SD'),
   ]),
   Setting('Chaînes', 'upgrade', 'Revenir à une meilleure qualité quand la connexion est stable', 'bool', true),
+  Setting('Vidéo', 'pc_fullscreen', 'Ordinateur : lecture en plein écran (F ou double-clic pour basculer)', 'bool', true),
   Setting('Vidéo', 'hwdec', 'Accélération matérielle', 'bool', true),
   Setting('Vidéo', 'engine2', 'Lecteur (Android)', 'choice', 'exo', choices: [
     ('exo', 'ExoPlayer pour films et séries — fluide en 4K / HDR, sous-titres et pistes audio (recommandé)'),

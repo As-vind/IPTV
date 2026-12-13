@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'core/desktop.dart';
 import 'core/net.dart';
 import 'core/store.dart';
 import 'ui/layout.dart';
@@ -15,8 +18,28 @@ import 'ui/scope.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 
-Future<void> main() async {
+/// Messages courts affichés hors de tout écran (listes déposées ou ouvertes avec l'application).
+final messengerKey = GlobalKey<ScaffoldMessengerState>();
+
+void _say(String msg) => messengerKey.currentState
+  ?..hideCurrentSnackBar()
+  ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 4)));
+
+/// Ajoute des listes M3U (fichiers déposés sur la fenêtre, ou ouverts avec l'application).
+Future<void> importPlaylistFiles(AppState state, List<String> paths) async {
+  for (final p in paths) {
+    try {
+      final name = await state.importPlaylistFile(p);
+      _say('Liste « $name » ajoutée ✓');
+    } catch (e) {
+      _say('Impossible d’ajouter ${File(p).uri.pathSegments.last} : ${e is FormatException ? e.message : e}');
+    }
+  }
+}
+
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Desktop.init();
   MediaKit.ensureInitialized();
   HttpOverrides.global = LaxHttpOverrides();
   final state = AppState();
@@ -36,12 +59,17 @@ Future<void> main() async {
   ic.maximumSizeBytes = (low ? 40 : state.sys.isTv ? 70 : 120) << 20;
   ic.maximumSize = low ? 600 : 1000; // images décodées à leur taille d'affichage : bien plus nombreuses dans le même budget
   // activité de l'utilisateur : les tâches lourdes (actualisation automatique) attendent qu'il soit au repos
-  HardwareKeyboard.instance.addHandler((_) {
+  HardwareKeyboard.instance.addHandler((e) {
     state.lastInput = DateTime.now();
-    return false;
+    return Desktop.onKey(e); // F11 : plein écran (ordinateur)
   });
   GestureBinding.instance.pointerRouter.addGlobalRoute((_) => state.lastInput = DateTime.now());
   runApp(IptvApp(state: state));
+  // double-clic sur un fichier .m3u, ou « Ouvrir avec IPTV Player » (ordinateur)
+  final files = playlistArgs(args);
+  if (files.isNotEmpty) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(importPlaylistFiles(state, files)));
+  }
 }
 
 class IptvApp extends StatefulWidget {
@@ -115,7 +143,11 @@ class _IptvAppState extends State<IptvApp> {
           debugShowCheckedModeBanner: false,
           theme: _theme,
           themeAnimationDuration: Duration.zero,
-          builder: (context, child) => UiScale(child: child ?? const SizedBox()),
+          scaffoldMessengerKey: messengerKey,
+          builder: (context, child) {
+            final ui = UiScale(child: child ?? const SizedBox());
+            return isDesktop ? PlaylistDrop(state: widget.state, child: ui) : ui;
+          },
           home: const RootGate(),
         ),
       ),
@@ -157,6 +189,53 @@ class UiScale extends StatelessWidget {
         alignment: Alignment.topLeft,
         child: SizedBox(width: size.width, height: size.height, child: child),
       ),
+    );
+  }
+}
+
+/// Ordinateur : une liste M3U glissée sur la fenêtre est ajoutée aux sources.
+class PlaylistDrop extends StatefulWidget {
+  final AppState state;
+  final Widget child;
+  const PlaylistDrop({super.key, required this.state, required this.child});
+  @override
+  State<PlaylistDrop> createState() => _PlaylistDropState();
+}
+
+class _PlaylistDropState extends State<PlaylistDrop> {
+  bool _over = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _over = true),
+      onDragExited: (_) => setState(() => _over = false),
+      onDragDone: (d) {
+        setState(() => _over = false);
+        final paths = [for (final f in d.files) f.path];
+        final ok = paths.where(playlistFileRe.hasMatch).toList();
+        if (ok.isEmpty) {
+          _say('Déposez un fichier de liste .m3u, .m3u8 ou .txt');
+          return;
+        }
+        unawaited(importPlaylistFiles(widget.state, ok));
+      },
+      child: Stack(fit: StackFit.expand, children: [
+        widget.child,
+        if (_over)
+          IgnorePointer(
+            child: Container(
+              color: const Color(0xCC0B183E),
+              alignment: Alignment.center,
+              child: const Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.playlist_add, size: 72, color: Colors.white),
+                SizedBox(height: 12),
+                Text('Déposez la liste M3U pour l’ajouter',
+                    style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
+              ]),
+            ),
+          ),
+      ]),
     );
   }
 }

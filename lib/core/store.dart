@@ -21,6 +21,7 @@ import 'm3u.dart';
 import 'meta.dart';
 import 'models.dart';
 import 'net.dart';
+import 'playlist_import.dart';
 import 'text.dart';
 import 'xtream.dart';
 
@@ -366,10 +367,12 @@ class AppState extends ChangeNotifier {
       onResume: () => _session?.mark(open: true, page: currentPage),
       onDetach: () => _session?.mark(open: false, page: currentPage),
     );
+    String? saved;
     try {
-      final s = _prefs.getString('config');
-      if (s != null) cfg = Map<String, dynamic>.from(jsonDecode(s) as Map);
+      saved = _prefs.getString('config');
+      if (saved != null) cfg = Map<String, dynamic>.from(jsonDecode(saved) as Map);
     } catch (_) {}
+    final migrated = saved == null && Platform.isWindows && await _importOldWindows();
     cfg.putIfAbsent('sources', () => <dynamic>[]);
     cfg.putIfAbsent('tmdb_key', () => '');
     cfg.putIfAbsent('lang', () => 'fr-FR');
@@ -409,6 +412,7 @@ class AppState extends ChangeNotifier {
       unawaited(setSource(sid));
     }
     if (localSources.isNotEmpty) unawaited(loadLocal());
+    if (migrated) save(now: true);
   }
 
   // ------------------------------------------------------------ bibliothèque locale (Jellyfin), séparée de l'IPTV
@@ -669,6 +673,61 @@ class AppState extends ChangeNotifier {
       ready = true;
       notifyListeners();
     }
+  }
+
+  /// Premier lancement sur Windows : reprend la configuration de l'ancienne version (sources, profils, favoris,
+  /// reprise de lecture, réglages), enregistrée dans %APPDATA%\\IPTVPlayer\\config.json. Les listes M3U
+  /// copiées par l'ancienne version sont recopiées ici, pour rester lisibles même après sa désinstallation.
+  Future<bool> _importOldWindows() async {
+    final appData = Platform.environment['APPDATA'];
+    if (appData == null || appData.isEmpty) return false;
+    return importOldConfig(File('$appData\\IPTVPlayer\\config.json'));
+  }
+
+  /// Reprend une configuration de l'ancienne version Windows. Renvoie vrai si elle a été reprise.
+  @visibleForTesting
+  Future<bool> importOldConfig(File f) async {
+    try {
+      if (!await f.exists()) return false;
+      final old = Map<String, dynamic>.from(jsonDecode(await f.readAsString()) as Map);
+      if (old['sources'] is! List) return false;
+      final srcs = <Map<String, dynamic>>[];
+      for (final x in old['sources'] as List) {
+        if (x is! Map) continue;
+        final src = Map<String, dynamic>.from(x);
+        final loc = '${src['url'] ?? ''}';
+        if (src['type'] == 'm3u' && loc.isNotEmpty && !httpSchemeRe.hasMatch(loc)) {
+          // liste copiée par l'ancienne version : recopiée dans le dossier de cette application
+          try {
+            src['url'] = await savePlaylist(_dir, '${src['id']}', await File(loc).readAsBytes());
+          } catch (_) {}
+        }
+        srcs.add(src);
+      }
+      old
+        ..['sources'] = srcs
+        ..remove('stream_stats')
+        ..remove('admin');
+      cfg = old;
+      log('Configuration reprise de l’ancienne version Windows : ${srcs.length} source(s)');
+      return true;
+    } catch (e) {
+      log('Ancienne configuration Windows illisible : $e');
+      return false;
+    }
+  }
+
+  /// Liste M3U déposée sur la fenêtre ou ouverte avec l'application (ordinateur). Renvoie le nom de la source.
+  Future<String> importPlaylistFile(String path) async {
+    final f = File(path);
+    final bytes = await f.readAsBytes();
+    final id = newId();
+    final file = await savePlaylist(_dir, id, bytes);
+    final base = f.uri.pathSegments.isEmpty ? 'Ma liste' : Uri.decodeComponent(f.uri.pathSegments.last);
+    final name = base.replaceAll(RegExp(r'\.(m3u8?|txt)$', caseSensitive: false), '');
+    addSource({'id': id, 'type': 'm3u', 'name': name.isEmpty ? 'Ma liste' : name, 'url': file, 'file': base});
+    log('Liste ajoutée depuis un fichier : $base');
+    return name;
   }
 
   void addSource(Map<String, dynamic> src) {

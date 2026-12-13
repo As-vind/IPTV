@@ -1,4 +1,4 @@
-// Administration web locale (même page et même API que la version Windows : windows/admin.html).
+// Administration web locale (page : assets/admin.html).
 // Accessible uniquement depuis le réseau local, protégée par un code PIN.
 import 'dart:async';
 import 'dart:convert';
@@ -32,7 +32,7 @@ class AdminServer {
   Future<void> start(int wanted, String code) async {
     pin = code;
     if (_srv != null) return;
-    _html ??= await rootBundle.loadString('windows/admin.html');
+    _html ??= await rootBundle.loadString('assets/admin.html');
     Object? last;
     for (final p in [wanted, for (var i = 8081; i < 8100; i++) i]) {
       try {

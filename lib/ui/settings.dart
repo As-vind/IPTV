@@ -150,13 +150,11 @@ class _SourceDialogState extends State<_SourceDialog> {
   Future<void> _pick() async {
     setState(() => _err = null);
     try {
-      // withData: false — le fichier est lu directement depuis le disque (pas de copie géante en mémoire)
-      final r = await FilePicker.platform.pickFiles(type: FileType.any, withData: false, allowMultiple: false);
-      if (r == null || r.files.isEmpty) return;
-      final f = r.files.single;
+      final r = await FilePicker.pickFiles(type: FileType.any);
+      if (r.isEmpty) return;
+      final f = r.single;
       setState(() => _busy = true);
-      final bytes = f.path != null ? await File(f.path!).readAsBytes() : f.bytes;
-      if (bytes == null) throw Exception('fichier illisible');
+      final bytes = f.path != null ? await File(f.path!).readAsBytes() : await f.xFile.readAsBytes();
       await _gotFile(f.name, bytes);
     } catch (e) {
       if (mounted) {

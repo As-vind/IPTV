@@ -1,5 +1,6 @@
 // État global de l'application, de bout en bout : démarrage, liste M3U locale, favoris, reprise, recherche,
 // catégories, profils, sauvegarde / restauration, arrêt.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -138,5 +139,52 @@ void main() {
     await until(() => b.items.isNotEmpty && !b.loading);
     expect(b.byKind['movie'], hasLength(2));
     b.dispose();
+  });
+
+  test('liste M3U déposée ou ouverte avec l’application (ordinateur)', () async {
+    final s = await started();
+    final f = File('${dir.path}/Ma TV.m3u')..writeAsStringSync(_m3u);
+    expect(await s.importPlaylistFile(f.path), 'Ma TV');
+    final src = s.sources.single;
+    expect(src['type'], 'm3u');
+    expect(src['file'], 'Ma TV.m3u');
+    // copie gardée dans le dossier de l'application : l'original peut être supprimé
+    f.deleteSync();
+    expect(File('${src['url']}').existsSync(), isTrue);
+    await until(() => s.items.isNotEmpty && !s.loading);
+    final bad = File('${dir.path}/notes.txt')..writeAsStringSync('rien à voir');
+    await expectLater(s.importPlaylistFile(bad.path), throwsA(isA<FormatException>()));
+    expect(s.sources, hasLength(1));
+  });
+
+  test('reprise de la configuration de l’ancienne version Windows', () async {
+    final s = await started();
+    final oldDir = Directory('${dir.path}/IPTVPlayer/playlists')..createSync(recursive: true);
+    final pl = File('${oldDir.path}/abc.m3u')..writeAsStringSync(_m3u);
+    final cfg = File('${dir.path}/IPTVPlayer/config.json')
+      ..writeAsStringSync(jsonEncode({
+        'sources': [
+          {'id': 'abc', 'type': 'm3u', 'name': 'Liste PC', 'url': pl.path, 'file': 'liste.m3u'},
+          {'id': 'x1', 'type': 'xtream', 'name': 'Xtream', 'server': 'http://srv', 'user': 'u', 'password': 'p'},
+        ],
+        'profiles': [
+          {'id': 'p1', 'name': 'Papa', 'color': '#3b82f6', 'emoji': '🦊', 'kids': false, 'pin': ''}
+        ],
+        'pdata': {
+          'p1': {'favorites': ['http://x/live/1.ts'], 'progress': {}}
+        },
+        'stream_stats': {'u': 1},
+        'admin': {'pin': '000000'},
+      }));
+    expect(await s.importOldConfig(cfg), isTrue);
+    expect(s.sources.map((e) => e['id']), ['abc', 'x1']);
+    expect((s.cfg['profiles'] as List).single['name'], 'Papa');
+    expect(s.cfg.containsKey('stream_stats'), isFalse);
+    expect(s.cfg.containsKey('admin'), isFalse);
+    // la liste copiée par l'ancienne version est recopiée dans le dossier de la nouvelle
+    final url = '${s.sources.first['url']}';
+    expect(url, isNot(pl.path));
+    expect(File(url).readAsStringSync(), _m3u);
+    expect(await s.importOldConfig(File('${dir.path}/absent.json')), isFalse);
   });
 }
