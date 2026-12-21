@@ -106,7 +106,7 @@ class _DetailScreenState extends State<DetailScreen> {
       if (t == null) return;
       playItems(context, _episodeItems(t.$1), t.$2, resume: !restart);
     } else {
-      playItems(context, [PlayItem.of(widget.item)], 0, resume: !restart);
+      playItems(context, [PlayItem.of(widget.item)], 0, resume: !restart, ask: false);
     }
   }
 

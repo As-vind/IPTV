@@ -29,8 +29,14 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
+/// Tests : utiliser le pilotage d'ExoPlayer hors d'Android.
+@visibleForTesting
+bool debugForceExo = false;
+
 class _PlayerScreenState extends State<PlayerScreen> {
-  late final Player _player = Player();
+  // mpv n'est créé que s'il sert vraiment : avec ExoPlayer (films sur Android), le démarrage est plus rapide.
+  Player? _mk;
+  Player get _player => _mk ??= _listenMpv(Player());
   late final VideoController _ctrl = VideoController(_player, configuration: _videoConfig());
 
   /// Android : « Direct » = la puce vidéo dessine elle-même l'image à l'écran (4K/HDR fluides, très peu de
@@ -49,7 +55,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _exoEnded = false;
   int _exoNetTries = 0;
   bool get _useExo {
-    if (!Platform.isAndroid || _exoOff) return false;
+    if (_exoOff) return false;
+    if (!Platform.isAndroid) return debugForceExo;
     final e = '${_s.pset['engine2'] ?? 'exo'}';
     if (e == 'mpv') return false;
     return e == 'all' || !_live;
@@ -57,7 +64,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _exoTick() {
     final c = _exo;
-    if (c == null || !mounted) return;
+    if (c == null || !mounted || _opening) return; // _opening : états de la vidéo précédente
     if (_error.isNotEmpty && c.pos > _errAt + const Duration(milliseconds: 800)) _error = '';
     setState(() {
       _pos = c.pos;
@@ -65,7 +72,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _playing = c.playing;
       _buffering = c.buffering;
       _buf = c.buf;
+      _want = c.playing;
+      _settleSeek();
     });
+    if (!c.ended && _exoEnded) _exoEnded = _endedHandled = false; // retour en arrière après la fin
     if (c.ended && !_exoEnded) {
       _exoEnded = true;
       _onEnded();
@@ -82,13 +92,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _s.log('Jellyfin : $why — conversion ${audioOnly ? 'du son' : 'complète'} par le serveur (ExoPlayer)');
       _jfAltFor = v.url;
       _jfAlt = jellyfinTranscodeUrl(v.url, keepVideo: audioOnly);
-      _resumeAt = _pos;
+      _resumeAt = _takeHere();
       unawaited(_openUrl());
       return;
     }
     _s.log('ExoPlayer : $why — lecture reprise avec mpv');
     _exoOff = true;
-    _resumeAt = _pos;
+    _resumeAt = _takeHere();
     unawaited(_openUrl());
   }
 
@@ -96,6 +106,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final c = _exo;
     if (c == null) return;
     _exo = null;
+    scheduleMicrotask(() => flipUi.value = false);
     c.removeListener(_exoTick);
     try {
       await c.stop();
@@ -112,11 +123,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  void _playPause() {
+  /// Lecture ou pause demandée. Gardée à part de l'état du lecteur, qui n'est « en lecture » qu'une fois la vidéo
+  /// chargée : sinon, pendant le chargement, le bouton faisait l'inverse de ce qu'il montrait.
+  bool _want = true;
+
+  void _setPlay(bool play) {
+    final restart = play && _endedHandled;
+    setState(() => _want = play);
+    if (_opening) return; // appliqué dès que la vidéo est ouverte
+    if (restart) _seekAbs(Duration.zero);
     if (_exo != null) {
-      _exo!.playOrPause();
+      unawaited(play ? _exo!.play() : _exo!.pause());
     } else {
-      _player.playOrPause();
+      unawaited(play ? _player.play() : _player.pause());
     }
   }
 
@@ -131,9 +150,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
             // simple coupure réseau : on reprend au même endroit dans ExoPlayer
             _exoNetTries++;
             _s.log('ExoPlayer : coupure réseau, reprise (essai $_exoNetTries/3)');
-            _resumeAt = _pos;
+            final url = _url;
             Future.delayed(Duration(seconds: 2 * _exoNetTries), () {
-              if (mounted && _exo != null) unawaited(_openUrl());
+              if (!mounted || _exo == null || _url != url) return;
+              _resumeAt = _takeHere();
+              unawaited(_openUrl());
             });
           } else {
             _exoFallback(e);
@@ -142,6 +163,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ..onUnsupported = (what) => _exoFallback(
             what == 'son' ? "format du son non pris en charge par l'appareil" : "format d'image non pris en charge par l'appareil");
       c.addListener(_exoTick);
+      flipUi.value = _s.pset['player_flip'] == true;
       setState(() => _exo = c); // la vue vidéo native est créée, puis on ouvre le lien
     }
     final st = _s.pset;
@@ -151,13 +173,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final ra = _resumeAt;
     _resumeAt = null;
     _exoEnded = false;
-    await c.open(local != null ? Uri.file(local).toString() : url,
+    _opening = true;
+    final n = ++_openN;
+    try {
+      await c.open(local != null ? Uri.file(local).toString() : url,
         headers: headers,
         start: ra != null && ra.inSeconds > 2 ? ra : Duration.zero,
         aLang: a,
         sLang: sl == 'off' ? null : (sl == 'auto' ? a : sl),
         bufferSec: mins > 0 ? mins * 60 : (_live ? _s.prof.liveCache.clamp(15, 120).toInt() : 120),
         maxMb: (_s.hwTier == 'low' || _s.sys.lowRam || (_s.sys.totalMb > 0 && _s.sys.totalMb < 2600)) ? 96 : 200);
+    } finally {
+      if (n == _openN) _opening = false;
+    }
+    if (!_want) unawaited(c.pause());
     final asp = '${st['aspect'] ?? 'auto'}';
     if (asp == 'fill' || asp == 'stretch') unawaited(c.resize(asp));
   }
@@ -214,28 +243,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (mounted && _s.pset['pc_fullscreen'] != false) Desktop.setFullScreen(true);
       });
     }
-    _subs.addAll([
-      _player.stream.position.listen((p) {
-        if (_exo != null) return;
-        // la vidéo avance : un message d'erreur éventuel n'était qu'un avertissement
-        if (_error.isNotEmpty && p > _errAt + const Duration(milliseconds: 800)) _error = '';
-        setState(() => _pos = p);
-      }),
-      _player.stream.duration.listen((d) => _exo == null ? setState(() => _dur = d) : null),
-      _player.stream.buffer.listen((b) => _exo == null ? _buf = b : null),
-      _player.stream.playing.listen((p) => _exo == null ? setState(() => _playing = p) : null),
-      _player.stream.buffering.listen((b) => _exo == null ? setState(() => _buffering = b) : null),
-      _player.stream.error.listen((e) => _exo == null ? _onError(e) : null),
-      _player.stream.completed.listen((c) {
-        if (c && _exo == null) _onEnded();
-      }),
-    ]);
     _saveT = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
     _dogT = Timer.periodic(const Duration(seconds: 1), (_) => _watchdog());
     _s.playing = true;
     _s.diag = _diagData;
     _open(_index, resume: widget.resume);
     _poke();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _mainFocus.requestFocus();
+    });
+  }
+
+  Player _listenMpv(Player p) {
+    _subs.addAll([
+      p.stream.position.listen((v) {
+        if (_exo != null) return;
+        // la vidéo avance : un message d'erreur éventuel n'était qu'un avertissement
+        if (_error.isNotEmpty && v > _errAt + const Duration(milliseconds: 800)) _error = '';
+        setState(() {
+          _pos = v;
+          _settleSeek();
+        });
+      }),
+      p.stream.duration.listen((d) {
+        if (_exo != null) return;
+        setState(() => _dur = d);
+        _settleSeek();
+      }),
+      p.stream.buffer.listen((b) => _exo == null ? _buf = b : null),
+      p.stream.playing.listen((v) => _exo == null ? setState(() => _playing = v) : null),
+      p.stream.buffering.listen((b) => _exo == null ? setState(() => _buffering = b) : null),
+      p.stream.error.listen((e) => _exo == null ? _onError(e) : null),
+      p.stream.completed.listen((c) {
+        if (_exo != null) return;
+        c ? _onEnded() : _endedHandled = false;
+      }),
+    ]);
+    return p;
   }
 
   /// mpv signale aussi de simples avertissements (ex. « force-seekable » sur une chaîne en direct) alors que
@@ -257,7 +301,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _s.log('Jellyfin : lecture directe impossible sur cet appareil ($e) — conversion par le serveur');
         _jfAltFor = v.url;
         _jfAlt = jellyfinTranscodeUrl(v.url);
-        _resumeAt = _pos;
+        _resumeAt = _takeHere();
         unawaited(_openUrl());
         return;
       }
@@ -285,13 +329,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _open(int i, {bool resume = true}) async {
     _saveProgress();
+    _takeHere();
+    final pr = widget.items[i].kind == 'live' ? null : _s.progressOf(widget.items[i].url);
+    final from = resume && pr != null && pr['done'] != true && ((pr['pos'] as num?) ?? 0) > 30000
+        ? Duration(milliseconds: (pr['pos'] as num).toInt())
+        : Duration.zero;
     setState(() {
       _index = i;
+      _want = true;
+      _buffering = true;
       _errT?.cancel();
       _error = '';
       _epg = '';
       _status = '';
-      _pos = Duration.zero;
+      _pos = from; // un saut demandé avant la fin du chargement part de là
       _dur = Duration.zero;
       _endedHandled = false;
       _exoOff = false; // un nouveau titre retente ExoPlayer, même si le précédent était illisible
@@ -305,15 +356,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _upgradeTry = DateTime(2000);
     _variants = it.variants.isNotEmpty ? it.variants : [Variant(url: it.url, name: it.name, q: qualityOf(it.name, it.group), opts: it.opts)];
     _vidx = _live ? _choose() : 0;
-    await _openUrl();
-    final pr = _s.progressOf(it.url);
-    if (resume && !_live && pr != null && pr['done'] != true && ((pr['pos'] as num?) ?? 0) > 30000) {
-      final target = Duration(milliseconds: (pr['pos'] as num).toInt());
-      try {
-        if (_exo == null) await _player.stream.duration.firstWhere((d) => d > Duration.zero).timeout(const Duration(seconds: 25));
-        await _seek(target);
-      } catch (_) {}
+    if (from > Duration.zero) {
+      if (_useExo) {
+        _resumeAt = from;
+      } else {
+        _seekTo = from; // mpv : envoyé dès que la durée est connue
+      }
     }
+    await _openUrl();
     if (_live) {
       final progs = await _s.epgFor(it);
       if (mounted && progs.isNotEmpty && _cur.url == it.url) {
@@ -371,14 +421,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _localFile = local != null;
     final probe = PlayItem(name: it.name, url: v.url, kind: it.kind, opts: v.opts);
     if (_useExo) {
-      await _player.stop();
+      _opening = true;
+      await _mk?.stop();
       await _openExo(playUrl, _headers(probe), local);
       if (mounted) setState(() {});
       return;
     }
     await _closeExo();
+    _opening = false;
     await _applyProps(local != null, jellyfin: local == null && (jellyfinIsDirect(v.url) || useAlt));
-    await _player.open(local != null ? Media(local) : Media(playUrl, httpHeaders: _headers(probe)), play: true);
+    await _player.open(local != null ? Media(local) : Media(playUrl, httpHeaders: _headers(probe)), play: _want);
     if (mounted) setState(() {});
   }
 
@@ -523,6 +575,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }
     if (_showDiag || _s.admin?.running == true) _pollDiag();
+    // vidéo sans durée connue (flux continu) : impossible de s'y déplacer, on ne laisse pas le saut en attente
+    if (_seekTo != null && !_seekSent && _dur <= Duration.zero && _playing && !_buffering && now.difference(_openTs).inSeconds > 8) {
+      _takeHere();
+      _say('Avance impossible sur cette vidéo');
+    }
     if (!_live) return;
     if (!_playing && !_buffering && !_hadError) {
       _lastProgress = now; // pause volontaire
@@ -844,13 +901,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _saveProgress() {
-    if (_live || _dur <= Duration.zero || _pos <= Duration.zero) return;
-    _s.saveProgress(_cur, _pos.inMilliseconds, _dur.inMilliseconds);
+    final here = _seekTo ?? _pos;
+    if (_live || _dur <= Duration.zero || here <= Duration.zero) return;
+    _s.saveProgress(_cur, here.inMilliseconds, _dur.inMilliseconds);
   }
 
   void _onEnded() {
     if (_endedHandled || _live) return;
     _endedHandled = true;
+    _takeHere();
+    if (_index >= widget.items.length - 1) setState(() => _want = false);
     if (_dur > Duration.zero) _s.saveProgress(_cur, _dur.inMilliseconds, _dur.inMilliseconds);
     if (_index < widget.items.length - 1) {
       Future.delayed(const Duration(milliseconds: 800), () {
@@ -860,15 +920,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   final FocusNode _playFocus = FocusNode();
+  final FocusNode _barFocus = FocusNode();
+  final FocusNode _toolsFocus = FocusNode();
+
+  /// Film : la télécommande se place sur la barre de temps, où ← → déplacent toujours la vidéo et OK met en pause,
+  /// comme quand le panneau est caché. Direct : sur Lecture / Pause.
+  FocusNode get _mainFocus => _live ? _playFocus : _barFocus;
 
   void _poke() {
     final wasHidden = !_showUi;
     setState(() => _showUi = true);
     // le panneau réapparaît : la télécommande est placée sur Lecture/Pause
-    if (wasHidden) WidgetsBinding.instance.addPostFrameCallback((_) => _playFocus.requestFocus());
+    if (wasHidden) WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _mainFocus.requestFocus();
+      });
+    _armHide(const Duration(seconds: 6));
+  }
+
+  void _armHide(Duration d) {
     _hideT?.cancel();
-    _hideT = Timer(const Duration(seconds: 6), () {
-      if (mounted && _playing && !_showList) {
+    _hideT = Timer(d, () {
+      if (!mounted || !_showUi) return;
+      if (!_playing || _buffering || _showList) {
+        _armHide(const Duration(seconds: 3)); // pause ou chargement : le panneau reste, puis se cache à la reprise
+      } else {
         setState(() => _showUi = false);
         // panneau caché : la télécommande revient au lecteur (← → pour se déplacer, OK pour pause)
         _focus.requestFocus();
@@ -884,36 +959,89 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _osdT, _seekT;
   int _osdSum = 0;
 
+  bool _seekSent = false;
+  bool _opening = true;
+  int _openN = 0;
+
+  void _say(String text, [int ms = 1600]) {
+    setState(() => _osd = text);
+    _osdT?.cancel();
+    _osdT = Timer(Duration(milliseconds: ms), () {
+      if (mounted) setState(() => _osd = '');
+    });
+  }
+
+  /// Position voulue (saut en cours compris) ; le saut en attente est oublié.
+  Duration _takeHere() {
+    final h = _seekTo ?? _pos;
+    _seekT?.cancel();
+    _seekTo = null;
+    _seekSent = false;
+    return h;
+  }
+
+  Duration _clampPos(Duration t) {
+    final end = _dur - const Duration(seconds: 3);
+    if (_dur > Duration.zero && t > end) t = end;
+    return t < Duration.zero ? Duration.zero : t;
+  }
+
+  /// Avance / retour, possible dès l'ouverture : tant que la vidéo n'a pas donné sa durée, le saut est gardé
+  /// puis envoyé aussitôt, sans charger le début du film pour rien.
   void _seekRel(int secs, {bool showUi = true}) {
-    if (_live || _dur <= Duration.zero) return;
+    if (_live) return;
     final now = DateTime.now();
     final chain = _seekTo != null && now.difference(_seekAt) < const Duration(milliseconds: 1500);
-    var t = (chain ? _seekTo! : _pos) + Duration(seconds: secs);
-    if (t < Duration.zero) t = Duration.zero;
-    if (t > _dur - const Duration(seconds: 3)) t = _dur - const Duration(seconds: 3);
+    final t = _clampPos((_seekTo ?? _pos) + Duration(seconds: secs));
     _osdSum = chain ? _osdSum + secs : secs;
     _seekTo = t;
+    _seekSent = false;
     _seekAt = now;
     // le vrai saut est envoyé quand les appuis s'arrêtent (pas de rafale de requêtes au serveur)
     _seekT?.cancel();
-    _seekT = Timer(const Duration(milliseconds: 350), () => _seek(_seekTo!));
+    _seekT = Timer(const Duration(milliseconds: 350), _sendSeek);
     final a = _osdSum.abs();
     final amount = a >= 60 ? '${a ~/ 60} min${a % 60 > 0 ? ' ${a % 60} s' : ''}' : '$a s';
-    setState(() => _osd = '${_osdSum < 0 ? '⏪  −' : '⏩  +'}$amount   →   ${fmtMs(t.inMilliseconds)}');
-    _osdT?.cancel();
-    _osdT = Timer(const Duration(milliseconds: 1600), () {
-      if (mounted) setState(() => _osd = '');
-    });
+    _say('${_osdSum < 0 ? '⏪  −' : '⏩  +'}$amount   →   ${fmtMs(t.inMilliseconds)}');
     if (showUi) _poke();
   }
 
-  void _togglePause() {
-    _playPause();
-    setState(() => _osd = _playing ? '❚❚  Pause' : '▶  Lecture');
-    _osdT?.cancel();
-    _osdT = Timer(const Duration(milliseconds: 1200), () {
-      if (mounted) setState(() => _osd = '');
-    });
+  void _seekAbs(Duration d) {
+    _seekT?.cancel();
+    setState(() => _seekTo = _clampPos(d));
+    _sendSeek();
+  }
+
+  void _sendSeek() {
+    if (!mounted || _seekTo == null || _dur <= Duration.zero || _opening) return;
+    _seekTo = _clampPos(_seekTo!);
+    _seekSent = true;
+    _seekSentAt = DateTime.now();
+    unawaited(_seek(_seekTo!));
+  }
+
+  DateTime _seekSentAt = DateTime(0);
+
+  /// À chaque nouvelle de la vidéo : envoie le saut en attente, ou l'oublie une fois arrivé.
+  /// Jusque-là, la barre montre l'arrivée et un nouvel appui part d'elle (pas de l'ancienne position).
+  void _settleSeek() {
+    final t = _seekTo;
+    if (t == null) return;
+    if (!_seekSent) {
+      if (_seekT?.isActive != true) _sendSeek();
+      return;
+    }
+    if ((_pos - t).abs() < const Duration(seconds: 3) ||
+        (!_buffering && DateTime.now().difference(_seekSentAt) > const Duration(seconds: 8))) {
+      _seekTo = null;
+      _seekSent = false;
+    }
+  }
+
+  void _togglePause([bool? play]) {
+    final v = play ?? !_want;
+    _setPlay(v);
+    _say(v ? '▶  Lecture' : '❚❚  Pause', 1200);
     _poke();
   }
 
@@ -944,6 +1072,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       Desktop.toggleFullScreen();
       return KeyEventResult.handled;
     }
+    // touches Lecture / Pause / Avance / Retour de la télécommande : même effet, panneau affiché ou non
+    if (k == LogicalKeyboardKey.mediaPlayPause || k == LogicalKeyboardKey.space ||
+        k == LogicalKeyboardKey.mediaPlay || k == LogicalKeyboardKey.mediaPause) {
+      if (e is KeyDownEvent) {
+        _togglePause(k == LogicalKeyboardKey.mediaPlay ? true : k == LogicalKeyboardKey.mediaPause ? false : null);
+      }
+      return KeyEventResult.handled;
+    }
+    if (!_live && (k == LogicalKeyboardKey.mediaFastForward || k == LogicalKeyboardKey.mediaRewind)) {
+      final step = _holdStep(e);
+      _seekRel((step < 30 ? 30 : step) * (k == LogicalKeyboardKey.mediaRewind ? -1 : 1), showUi: false);
+      return KeyEventResult.handled;
+    }
     if (!_showUi && k != LogicalKeyboardKey.goBack && k != LogicalKeyboardKey.escape) {
       if (_live && (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.channelUp)) {
         _prev();
@@ -971,15 +1112,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _poke();
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.mediaPlayPause || k == LogicalKeyboardKey.space ||
-        k == LogicalKeyboardKey.mediaPlay || k == LogicalKeyboardKey.mediaPause) {
-      _togglePause();
-      return KeyEventResult.handled;
-    }
-    if (!_live && (k == LogicalKeyboardKey.mediaFastForward || k == LogicalKeyboardKey.mediaRewind)) {
-      _seekRel(k == LogicalKeyboardKey.mediaRewind ? -30 : 30);
-      return KeyEventResult.handled;
-    }
     if (k == LogicalKeyboardKey.channelUp) {
       _prev();
       return KeyEventResult.handled;
@@ -993,6 +1125,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return KeyEventResult.handled;
     }
     _poke();
+    // rien de choisi dans le panneau (après un toucher, par exemple) : retour à la barre de temps
+    if (_focus.hasPrimaryFocus && k != LogicalKeyboardKey.goBack && k != LogicalKeyboardKey.escape) {
+      _mainFocus.requestFocus();
+      return _live ? KeyEventResult.handled : _onBarKey(n, e);
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _onBarKey(FocusNode n, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight) {
+      _seekRel(_holdStep(e) * (k == LogicalKeyboardKey.arrowLeft ? -1 : 1));
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter ||
+        k == LogicalKeyboardKey.gameButtonA) {
+      if (e is KeyDownEvent) _togglePause();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) {
+      (k == LogicalKeyboardKey.arrowUp ? _playFocus : _toolsFocus).requestFocus();
+      _poke();
+      return KeyEventResult.handled;
+    }
     return KeyEventResult.ignored;
   }
 
@@ -1109,6 +1266,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _osdT?.cancel();
     _seekT?.cancel();
     _playFocus.dispose();
+    _barFocus.dispose();
+    _toolsFocus.dispose();
     _saveT?.cancel();
     _errT?.cancel();
     _dogT?.cancel();
@@ -1118,7 +1277,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       s.cancel();
     }
     unawaited(_closeExo());
-    _player.dispose();
+    _mk?.dispose();
     _focus.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     if (isDesktop && !_wasFullScreen) Desktop.setFullScreen(false);
@@ -1126,7 +1285,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.dispose();
   }
 
-  Widget _btn(IconData icon, VoidCallback? onTap, {double size = 30, String? tip}) => IconButton(
+  Widget _btn(IconData icon, VoidCallback? onTap, {double size = 30, String? tip, FocusNode? focus}) => IconButton(
+        focusNode: focus,
         tooltip: tip,
         iconSize: size,
         color: Colors.white,
@@ -1141,6 +1301,52 @@ class _PlayerScreenState extends State<PlayerScreen> {
         icon: Icon(icon),
       );
 
+  /// Barre de temps : à la télécommande, ← → pour se déplacer et OK pour la pause ; au doigt, on fait glisser.
+  Widget _timeBar(int posMs, int durMs) => Focus(
+        focusNode: _barFocus,
+        onKeyEvent: _onBarKey,
+        child: ListenableBuilder(
+          listenable: _barFocus,
+          builder: (context, _) {
+            final on = _barFocus.hasFocus;
+            const st = TextStyle(fontSize: 13, fontWeight: FontWeight.w700);
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(children: [
+                Text(fmtMs(_dragValue?.toInt() ?? posMs), style: st),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExcludeFocus(
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        activeTrackColor: kAccent, inactiveTrackColor: Colors.white24, thumbColor: Colors.white,
+                        disabledActiveTrackColor: kAccent, disabledInactiveTrackColor: Colors.white24,
+                        disabledThumbColor: Colors.white,
+                        trackHeight: on ? 6 : 3, overlayShape: SliderComponentShape.noOverlay,
+                        thumbShape: RoundSliderThumbShape(enabledThumbRadius: on ? 11 : 7, disabledThumbRadius: on ? 11 : 7),
+                      ),
+                      child: Slider(
+                        min: 0,
+                        max: durMs > 0 ? durMs.toDouble() : 1,
+                        value: durMs > 0 ? clampD(_dragValue ?? posMs.toDouble(), 0, durMs.toDouble()) : 0,
+                        onChanged: durMs <= 0 ? null : (v) => setState(() => _dragValue = v),
+                        onChangeEnd: (v) {
+                          _seekAbs(Duration(milliseconds: v.toInt()));
+                          setState(() => _dragValue = null);
+                          _poke();
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(durMs > 0 ? fmtMs(durMs) : '--:--', style: st),
+              ]),
+            );
+          },
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final it = _cur;
@@ -1150,7 +1356,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ? _status
         : _epg.isNotEmpty ? _epg : (s != null ? 'Saison ${s['season']} · Épisode ${s['num']}' : prettyGroup(it.group));
     final durMs = _dur.inMilliseconds;
-    final posMs = _pos.inMilliseconds < 0 ? 0 : (_pos.inMilliseconds > durMs && durMs > 0 ? durMs : _pos.inMilliseconds);
+    final shown = (_seekTo ?? _pos).inMilliseconds;
+    final posMs = shown < 0 ? 0 : (shown > durMs && durMs > 0 ? durMs : shown);
     return Focus(
       focusNode: _focus,
       autofocus: true,
@@ -1173,7 +1380,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
           child: Stack(fit: StackFit.expand, children: [
             if (_exo != null)
               // la vue vidéo native ne doit jamais prendre la télécommande (sinon on reste bloqué dans l'image)
-              ExcludeFocus(child: ExoVideo(ctl: _exo!))
+              ExcludeFocus(
+                child: ValueListenableBuilder(
+                  valueListenable: flipUi,
+                  builder: (_, flip, video) => Transform.flip(flipX: flip, flipY: flip, child: video),
+                  child: ExoVideo(ctl: _exo!),
+                ),
+              )
+            else if (_useExo)
+              const SizedBox() // ExoPlayer s'ouvre
             else
               Video(controller: _ctrl, controls: NoVideoControls, fill: Colors.black),
             if (_buffering && _error.isEmpty) Center(child: CircularProgressIndicator(color: kAccent)),
@@ -1235,53 +1450,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       const Spacer(),
                       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                         _btn(Icons.skip_previous, _index > 0 ? _prev : null, size: 34, tip: 'Précédent'),
-                        if (!_live) _btn(Icons.replay_10, () => _seekRel(-10), size: 34, tip: 'Reculer de 10 s'),
+                        if (!_live) _btn(Icons.fast_rewind, () => _seekRel(-10), size: 34, tip: 'Reculer de 10 s'),
                         const SizedBox(width: 10),
                         Container(
                           decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
                           child: IconButton(
-                            autofocus: true,
                             focusNode: _playFocus,
                             iconSize: 38,
                             color: kBg,
                             onPressed: _togglePause,
-                            icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
+                            icon: Icon(_want ? Icons.pause : Icons.play_arrow),
                           ),
                         ),
                         const SizedBox(width: 10),
-                        if (!_live) _btn(Icons.forward_10, () => _seekRel(10), size: 34, tip: 'Avancer de 10 s'),
+                        if (!_live) _btn(Icons.fast_forward, () => _seekRel(10), size: 34, tip: 'Avancer de 10 s'),
                         _btn(Icons.skip_next, _index < widget.items.length - 1 ? _next : null, size: 34, tip: 'Suivant'),
                       ]),
                       const Spacer(),
+                      if (!_live) _timeBar(posMs, durMs),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         child: Row(children: [
-                          if (!_live && durMs > 0) ...[
-                            Text(fmtMs(_dragValue?.toInt() ?? posMs), style: const TextStyle(fontSize: 12)),
-                            Expanded(
-                              child: ExcludeFocus(
-                                child: SliderTheme(
-                                data: SliderTheme.of(context).copyWith(
-                                  activeTrackColor: kAccent, inactiveTrackColor: Colors.white24, thumbColor: Colors.white,
-                                  trackHeight: 3, overlayShape: SliderComponentShape.noOverlay,
-                                ),
-                                child: Slider(
-                                  min: 0,
-                                  max: durMs.toDouble(),
-                                  value: clampD(_dragValue ?? posMs.toDouble(), 0, durMs.toDouble()),
-                                  onChanged: (v) => setState(() => _dragValue = v),
-                                  onChangeEnd: (v) {
-                                    _seek(Duration(milliseconds: v.toInt()));
-                                    setState(() => _dragValue = null);
-                                    _poke();
-                                  },
-                                ),
-                              ),
-                              ),
-                            ),
-                            Text(fmtMs(durMs), style: const TextStyle(fontSize: 12)),
-                          ] else
-                            const Spacer(),
+                          const Spacer(),
                           if (_bufText.isNotEmpty)
                             Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1300,7 +1490,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                       : kQLabels[_variants[_vidx].q]!,
                                   style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
                             ),
-                          _btn(Icons.audiotrack, () => _pickTrack(true), size: 24, tip: 'Audio'),
+                          _btn(Icons.audiotrack, () => _pickTrack(true), size: 24, tip: 'Audio', focus: _toolsFocus),
                           _btn(Icons.subtitles, () => _pickTrack(false), size: 24, tip: 'Sous-titres'),
                           _btn(Icons.tune, _tune, size: 24, tip: 'Image et son'),
                           _btn(Icons.insights, () => setState(() => _showDiag = !_showDiag), size: 24, tip: 'Diagnostic'),

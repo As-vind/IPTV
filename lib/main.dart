@@ -13,6 +13,7 @@ import 'core/desktop.dart';
 import 'core/net.dart';
 import 'core/store.dart';
 import 'core/wallpaper.dart';
+import 'ui/exo.dart';
 import 'ui/focus_scroll.dart';
 import 'ui/layout.dart';
 import 'ui/profiles.dart';
@@ -185,7 +186,7 @@ class _IptvAppState extends State<IptvApp> {
                 ui,
               ]);
             }
-            return isDesktop ? PlaylistDrop(state: widget.state, child: ui) : ui;
+            return isDesktop ? PlaylistDrop(state: widget.state, child: ui) : FlipUi(child: ui);
           },
           home: const RootGate(),
         ),
