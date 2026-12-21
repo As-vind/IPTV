@@ -26,7 +26,8 @@ class _BrowseViewState extends State<BrowseView> {
   String _group = '*';
   String _q = '';
   final _filterC = TextEditingController();
-  int _sort = 0; // 0 fournisseur, 1 A→Z, 2 récents, 3 notes
+  int _sort = 0; // indice dans _sortLabels
+  static const _sortLabels = ['Ordre du fournisseur', 'A → Z', 'Récemment ajoutés', 'Mieux notés'];
 
   @override
   void initState() {
@@ -40,7 +41,45 @@ class _BrowseViewState extends State<BrowseView> {
     super.dispose();
   }
 
+  // Recalculé seulement quand la liste, un filtre ou le tri change (et non à chaque reconstruction de la page).
+  (int, String, String, String, int)? _key;
+  List<Item> _res = const [];
+  int _built = -1;
+  final Map<String, int> _countryCounts = {};
+  List<String> _countries = const [];
+  String? _groupsOf;
+  List<String> _groups = const [];
+
   List<Item> _filtered(AppState s) {
+    final key = (s.libVersion, _country, _group, _q, _sort);
+    if (_key != key) {
+      _key = key;
+      _res = _compute(s);
+    }
+    return _res;
+  }
+
+  /// Pays et catégories proposés.
+  void _prepare(AppState s, List<Item> pool) {
+    if (_built != s.libVersion) {
+      _built = s.libVersion;
+      _groupsOf = null;
+      _countryCounts.clear();
+      for (final i in pool) {
+        _countryCounts[i.country] = (_countryCounts[i.country] ?? 0) + 1;
+      }
+      _countries = _countryCounts.keys.toList()
+        ..sort((a, b) => a == 'ZZ' ? 1 : (b == 'ZZ' ? -1 : norm(countryName(a)).compareTo(norm(countryName(b)))));
+    }
+    if (_groupsOf == _country) return;
+    _groupsOf = _country;
+    final seen = <String>{for (final i in pool) if (_country == '*' || i.country == _country) i.group};
+    // la catégorie par laquelle on est entré vient en tête : elle est visible tout de suite
+    final first = widget.initialGroup;
+    _groups = [if (first != null && seen.remove(first)) first, ...seen];
+  }
+
+  List<Item> _compute(AppState s) {
     var res = (widget.local ? s.localByKind : s.byKind)[widget.kind] ?? [];
     if (_country != '*') res = res.where((i) => i.country == _country).toList();
     if (_group != '*') res = res.where((i) => i.group == _group).toList();
@@ -58,11 +97,12 @@ class _BrowseViewState extends State<BrowseView> {
     return res;
   }
 
-  Widget _chips<T>(List<(T, String)> values, T selected, void Function(T) onSel) {
+  Widget _chips<T>(String id, List<(T, String)> values, T selected, void Function(T) onSel) {
     final pad = isWide(context) ? 32.0 : 16.0;
     return SizedBox(
       height: 44,
       child: ListView.separated(
+        key: PageStorageKey('chips-$id'),
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(horizontal: pad),
         itemCount: values.length,
@@ -85,19 +125,9 @@ class _BrowseViewState extends State<BrowseView> {
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final pool = (widget.local ? s.localByKind : s.byKind)[widget.kind] ?? [];
-    final countryCounts = <String, int>{};
-    for (final i in pool) {
-      countryCounts[i.country] = (countryCounts[i.country] ?? 0) + 1;
-    }
-    final countries = countryCounts.keys.toList()
-      ..sort((a, b) => a == 'ZZ' ? 1 : (b == 'ZZ' ? -1 : norm(countryName(a)).compareTo(norm(countryName(b)))));
-    final sub = _country == '*' ? pool : pool.where((i) => i.country == _country).toList();
-    final groups = <String>[];
-    final seen = <String>{};
-    for (final i in sub) {
-      if (seen.add(i.group)) groups.add(i.group);
-    }
-    if (_group != '*' && !seen.contains(_group)) _group = '*';
+    _prepare(s, pool);
+    final countryCounts = _countryCounts, countries = _countries, groups = _groups;
+    if (_group != '*' && !groups.contains(_group)) _group = '*';
     final res = _filtered(s);
     final wide = isWide(context);
     final pad = wide ? 32.0 : 16.0;
@@ -127,20 +157,18 @@ class _BrowseViewState extends State<BrowseView> {
           if (!live)
             PopupMenuButton<int>(
               tooltip: 'Trier',
-              icon: const Icon(Icons.sort),
+              icon: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.sort),
+                if (wide) ...[const SizedBox(width: 8), Text(_sortLabels[_sort])],
+              ]),
               initialValue: _sort,
               onSelected: (v) => setState(() => _sort = v),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 0, child: Text('Ordre du fournisseur')),
-                PopupMenuItem(value: 1, child: Text('A → Z')),
-                PopupMenuItem(value: 2, child: Text('Récemment ajoutés')),
-                PopupMenuItem(value: 3, child: Text('Mieux notés')),
-              ],
+              itemBuilder: (_) => [for (final (i, l) in _sortLabels.indexed) PopupMenuItem(value: i, child: Text(l))],
             ),
         ]),
       ),
       if (countries.length > 1)
-        _chips<String>([
+        _chips<String>('pays', [
           ('*', '🌍 Tous les pays'),
           for (final c in countries) (c, '${countryName(c)}  ${countryCounts[c]}'),
         ], _country, (v) => setState(() {
@@ -148,7 +176,7 @@ class _BrowseViewState extends State<BrowseView> {
               _group = '*';
             })),
       const SizedBox(height: 6),
-      _chips<String>([
+      _chips<String>('categories', [
         ('*', 'Toutes les catégories'),
         for (final g in groups) (g, prettyGroup(g)),
       ], _group, (v) => setState(() => _group = v)),

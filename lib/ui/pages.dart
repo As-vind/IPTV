@@ -54,13 +54,18 @@ class AsyncRow extends StatefulWidget {
   final List<CardData> Function(BuildContext c)? fallback;
   final int minItems;
   final void Function(BuildContext c, List<CardData> all)? onMore;
-  const AsyncRow({super.key, required this.title, required this.style, required this.listName, required this.compute,
-      required this.toCards, this.fallback, this.minItems = 3, this.onMore});
+  // clé par liste : quand une rangée s'ajoute au-dessus (Jellyfin chargé), chacune garde ses propres titres
+  AsyncRow({Key? key, required this.title, required this.style, required this.listName, required this.compute,
+      required this.toCards, this.fallback, this.minItems = 3, this.onMore})
+      : super(key: key ?? ValueKey('async-$listName'));
   @override
   State<AsyncRow> createState() => _AsyncRowState();
 }
 
-class _AsyncRowState extends State<AsyncRow> {
+class _AsyncRowState extends State<AsyncRow> with AutomaticKeepAliveClientMixin {
+  // gardée en vie : recréée en remontant, elle repartirait de zéro et décalerait toute la page
+  @override
+  bool get wantKeepAlive => true;
   List<Map<String, dynamic>>? _res;
   @override
   void initState() {
@@ -76,6 +81,7 @@ class _AsyncRowState extends State<AsyncRow> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final s = AppScope.of(context);
     List<CardData> cards;
     if (s.tmdbKey.isEmpty || (_res != null && _res!.isEmpty)) {
@@ -134,6 +140,14 @@ List<CardData> tileCards(BuildContext context, AppState s, String kind, {int lim
         CardData(title: t.name, sub: t.sub, c1: t.special ? 0xFF2A3140 : 0, onTap: () => openCategory(context, t)),
     ];
 
+/// Genres et catégories de la liste (Horreur, Animation…) : chaque case ouvre tous ses titres, avec tri et filtre.
+Widget genresRow(BuildContext context, AppState s, String kind) => OctoRow(
+      title: kind == 'movie' ? 'Films par genre' : 'Séries par genre',
+      style: CardStyle.tile,
+      items: tileCards(context, s, kind, limit: 80),
+      onMore: () => openCategory(context, CatTile(kind: kind, name: '', special: true)),
+    );
+
 Widget actorsRow(AppState s) => AsyncRow(
       title: 'Les acteurs populaires',
       style: CardStyle.actor,
@@ -155,9 +169,7 @@ Widget trendingRow(AppState s, String kind, {String title = 'Top de la semaine',
     compute: (k, l) => tmdbTrending(k, l, tk),
     toCards: (c, res) => matchCards(c, s, res, style),
     fallback: (c) {
-      final pool = List<Item>.of(s.byKind[kind] ?? [])
-        ..sort((a, b) => (double.tryParse(b.ratingStr) ?? 0).compareTo(double.tryParse(a.ratingStr) ?? 0));
-      return [for (final it in pool.take(14)) CardData(title: it.title, image: it.logo, lib: it, onTap: () => openItem(c, it))];
+      return [for (final it in s.topRated(kind).take(14)) CardData(title: it.title, image: it.logo, lib: it, onTap: () => openItem(c, it))];
     },
     onMore: (c, all) => openCollection(c, title, cards: all),
   );
@@ -175,7 +187,9 @@ class ChannelsRow extends StatefulWidget {
   State<ChannelsRow> createState() => _ChannelsRowState();
 }
 
-class _ChannelsRowState extends State<ChannelsRow> {
+class _ChannelsRowState extends State<ChannelsRow> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => widget.epg;
   final Map<String, List<Map<String, dynamic>>> _epg = {};
   @override
   void initState() {
@@ -192,6 +206,7 @@ class _ChannelsRowState extends State<ChannelsRow> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final list = widget.channels;
     final cards = <CardData>[];
     for (final ch in list) {
@@ -362,7 +377,7 @@ class _HomePageState extends State<HomePage> {
     _prepare(s);
     final news = [...s.recent('movie', 8), ...s.recent('series', 6)]..sort((a, b) => b.addedInt.compareTo(a.addedInt));
     return ListView(
-      key: PageStorageKey('home-${s.libVersion}'),
+      key: PageStorageKey('home-${s.currentSource?['id']}'),
       padding: const EdgeInsets.only(bottom: 90),
       children: [
         if (_hero.isNotEmpty)
@@ -382,13 +397,13 @@ class _HomePageState extends State<HomePage> {
         OctoRow(title: 'Séries en ce moment', style: CardStyle.posterSm, onMore: () => openBrowse(context, 'series'), items: [
           for (final it in s.recent('series', 40)) CardData(title: it.title, image: it.logo, lib: it, fetchMeta: false, onTap: () => openItem(context, it)),
         ]),
-        OctoRow(title: '', style: CardStyle.tile, items: tileCards(context, s, 'movie')),
+        genresRow(context, s, 'movie'),
         OctoRow(title: 'Nouveautés sur $kAppTitle', style: CardStyle.big, items: [
           for (final it in news)
             CardData(title: it.title, image: it.logo, lib: it, badge: 'Nouveauté',
                 sub: '${it.kind == 'series' ? 'Séries' : 'Films'} · ${prettyGroup(it.group)}', onTap: () => openItem(context, it)),
         ]),
-        OctoRow(title: '', style: CardStyle.tile, items: tileCards(context, s, 'series')),
+        genresRow(context, s, 'series'),
         actorsRow(s),
       ],
     );
@@ -447,7 +462,7 @@ class _MediaPageState extends State<MediaPage> {
     final recent = s.recent(kind, 14);
     final groups = s.categories(kind, limit: 3);
     return ListView(
-      key: PageStorageKey('$kind-${s.libVersion}'),
+      key: PageStorageKey('$kind-${s.currentSource?['id']}'),
       padding: const EdgeInsets.only(bottom: 90),
       children: [
         if (_hero.isNotEmpty)
@@ -458,8 +473,8 @@ class _MediaPageState extends State<MediaPage> {
         SearchEntry(scope: kind),
         OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s, kind: kind)),
         ...localRows(context, s, only: kind),
+        genresRow(context, s, kind),
         trendingRow(s, kind),
-        OctoRow(title: '', style: CardStyle.tile, items: tileCards(context, s, kind)),
         OctoRow(
           title: 'Nouveautés sur $kAppTitle', style: CardStyle.big, onMore: () => openBrowse(context, kind),
           items: [
@@ -496,7 +511,7 @@ class _MediaPageState extends State<MediaPage> {
           OctoRow(
             title: g.name, style: CardStyle.posterSm, onMore: () => openCategory(context, g),
             items: [
-              for (final it in all.where((i) => i.group == g.group).take(40))
+              for (final it in s.inGroup(kind, g.group).take(40))
                 CardData(title: it.title, image: it.logo, lib: it, fetchMeta: false, onTap: () => openItem(context, it)),
             ],
           ),
@@ -531,7 +546,7 @@ class LivePage extends StatelessWidget {
     final cats = s.categories('live', limit: 40);
     final top = s.categories('live', limit: 6);
     return ListView(
-      key: PageStorageKey('live-${s.libVersion}'),
+      key: PageStorageKey('live-${s.currentSource?['id']}'),
       padding: const EdgeInsets.only(bottom: 90),
       children: [
         SafeArea(bottom: false, child: header),
@@ -551,7 +566,7 @@ class LivePage extends StatelessWidget {
           ChannelsRow(
             key: ValueKey('g-${g.group}-${s.libVersion}'),
             title: g.name, epg: false, onMore: () => openCategory(context, g),
-            channels: live.where((i) => i.group == g.group).take(40).toList(),
+            channels: s.inGroup('live', g.group).take(40).toList(),
           ),
       ],
     );

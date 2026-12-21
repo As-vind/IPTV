@@ -1,14 +1,16 @@
 // Trois interfaces au choix en plus de la classique (Paramètres → Affichage → Interface) :
 // « Mosaïque », « Plein écran » et « Magazine ». Elles montrent les mêmes contenus (affiches, fiches,
 // acteurs, reprise) et s'adaptent au téléphone, à la tablette, à l'ordinateur et à la TV.
-import 'dart:ui' as ui;
+import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/meta.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../core/text.dart';
+import 'focus_scroll.dart';
 import 'nav.dart';
 import 'octo.dart';
 import 'pages.dart';
@@ -105,7 +107,8 @@ class _Hot extends StatefulWidget {
   final VoidCallback onTap;
   final VoidCallback? onHot;
   final double radius;
-  const _Hot({required this.builder, required this.onTap, this.onHot, this.radius = 10});
+  final bool grow;
+  const _Hot({required this.builder, required this.onTap, this.onHot, this.radius = 10, this.grow = true});
   @override
   State<_Hot> createState() => _HotState();
 }
@@ -131,7 +134,7 @@ class _HotState extends State<_Hot> {
         onHover: (h) => _set(_focus, h),
         child: RepaintBoundary(
           child: AnimatedScale(
-            scale: _focus ? 1.05 : 1.0,
+            scale: _focus && widget.grow ? 1.05 : 1.0,
             duration: const Duration(milliseconds: 140),
             child: widget.builder(_focus || _hover),
           ),
@@ -187,8 +190,9 @@ class _Poster extends StatelessWidget {
   final double radius;
   final VoidCallback onTap;
   final VoidCallback? onHot;
+  final bool grow;
   const _Poster({required this.item, required this.width, required this.onTap, this.onHot, this.selected = false,
-      this.caption = true, this.radius = 10});
+      this.caption = true, this.radius = 10, this.grow = true});
   @override
   Widget build(BuildContext context) {
     final t = item.title.isEmpty ? item.name : item.title;
@@ -198,6 +202,7 @@ class _Poster extends StatelessWidget {
         radius: radius,
         onTap: onTap,
         onHot: onHot,
+        grow: grow,
         builder: (on) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           AspectRatio(
             aspectRatio: 2 / 3,
@@ -251,34 +256,82 @@ class MosaicPage extends StatefulWidget {
 
 class _MosaicPageState extends State<MosaicPage> {
   String _filter = ''; // '' = tout ; 'movie' / 'series' (accueil) ; sinon un groupe
-  Item? _sel;
+  int _sort = 0; // indice dans _sorts
+  static const _sorts = ['Récents', 'A → Z', 'Mieux notés'];
+
+  // Titre survolé : seuls le panneau de droite et le cadre de sélection se redessinent, pas toute la grille.
+  final ValueNotifier<Item?> _sel = ValueNotifier(null);
+  Timer? _hot;
+
+  // Titres affichés, recalculés seulement quand la liste, le filtre ou le tri change.
+  (int, String, int)? _key;
+  List<Item> _items = const [];
+
+  @override
+  void dispose() {
+    _hot?.cancel();
+    _sel.dispose();
+    super.dispose();
+  }
+
+  /// La fiche suit la sélection après une courte pause : parcourir vite la grille ne charge pas chaque fiche.
+  void _select(Item it) {
+    _hot?.cancel();
+    _hot = Timer(const Duration(milliseconds: 160), () {
+      if (mounted) _sel.value = it;
+    });
+  }
+
+  void _prepare(AppState s) {
+    final key = (s.libVersion, _filter, _sort);
+    if (_key == key) return;
+    _key = key;
+    final kind = widget.kind;
+    var l = kind == null ? _pool(s, null, n: 200) : (_sort == 2 ? s.topRated(kind) : s.newestFirst(kind));
+    if (_filter == 'movie' || _filter == 'series') {
+      l = l.where((i) => i.kind == _filter).toList();
+    } else if (_filter.isNotEmpty) {
+      l = l.where((i) => i.group == _filter).toList();
+    }
+    if (_sort == 1) {
+      final t = [for (final i in l) (norm(i.title.isEmpty ? i.name : i.title), i)]..sort((a, b) => a.$1.compareTo(b.$1));
+      l = [for (final e in t) e.$2];
+    } else if (_sort == 2 && kind == null) {
+      l = List.of(l)..sort((a, b) => (double.tryParse(b.ratingStr) ?? 0).compareTo(double.tryParse(a.ratingStr) ?? 0));
+    }
+    _items = l;
+    if (_sel.value == null || !l.contains(_sel.value)) {
+      _hot?.cancel();
+      final first = l.isEmpty ? null : l.first;
+      // pas pendant la construction : le panneau écoute déjà cette valeur
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _sel.value = first;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final kind = widget.kind;
-    var items = kind == null ? _pool(s, null, n: 200) : List<Item>.of(s.byKind[kind] ?? const []);
-    if (kind != null) items.sort((a, b) => b.addedInt.compareTo(a.addedInt));
-    if (_filter == 'movie' || _filter == 'series') {
-      items = items.where((i) => i.kind == _filter).toList();
-    } else if (_filter.isNotEmpty) {
-      items = items.where((i) => i.group == _filter).toList();
-    }
-    final cats = kind == null ? const <CatTile>[] : s.categories(kind, limit: 14);
+    final cats = kind == null ? const <CatTile>[] : s.categories(kind);
+    // catégorie disparue après une actualisation : retour à « Tout »
+    if (kind != null && _filter.isNotEmpty && !cats.any((c) => c.group == _filter)) _filter = '';
+    _prepare(s);
+    final items = _items;
     return LayoutBuilder(builder: (context, c) {
       final w = c.maxWidth;
       if (w < 120) return const SizedBox.shrink();
       final phone = UiK.of(context).phone || w < 600;
       final panel = w >= 1000;
       final pad = phone ? 14.0 : 24.0;
-      final sel = _sel != null && items.contains(_sel) ? _sel! : (items.isEmpty ? null : items.first);
       final chips = <(String, String)>[
         ('', 'Tout'),
         if (kind == null) ...[('movie', 'Films'), ('series', 'Séries')],
         for (final t in cats) (t.group, t.name),
       ];
       final grid = CustomScrollView(
-        key: PageStorageKey('mosaic-${kind ?? 'home'}-${s.libVersion}'),
+        key: PageStorageKey('mosaic-${kind ?? 'home'}-${s.currentSource?['id']}'),
         slivers: [
           SliverToBoxAdapter(
             child: Padding(
@@ -289,6 +342,14 @@ class _MosaicPageState extends State<MosaicPage> {
                       style: TextStyle(fontSize: phone ? 26 : 30, fontWeight: FontWeight.w900, color: kInk)),
                 ),
                 Text('${items.length} titres', style: TextStyle(color: kMuted, fontSize: 13)),
+                const SizedBox(width: 10),
+                OptChip(
+                  label: Text(_sorts[_sort]),
+                  avatar: const Icon(Icons.sort),
+                  selected: false,
+                  tooltip: 'Changer le tri',
+                  onSelected: (_) => setState(() => _sort = (_sort + 1) % _sorts.length),
+                ),
               ]),
             ),
           ),
@@ -296,6 +357,7 @@ class _MosaicPageState extends State<MosaicPage> {
             child: SizedBox(
               height: 46,
               child: ListView.separated(
+                key: const PageStorageKey('mosaic-chips'),
                 scrollDirection: Axis.horizontal,
                 padding: EdgeInsets.symmetric(horizontal: pad, vertical: 4),
                 itemCount: chips.length,
@@ -309,7 +371,12 @@ class _MosaicPageState extends State<MosaicPage> {
               ),
             ),
           ),
-          SliverToBoxAdapter(child: OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s, kind: kind))),
+          if (kind == null) ...[
+            SliverToBoxAdapter(child: genresRow(context, s, 'movie')),
+            SliverToBoxAdapter(child: genresRow(context, s, 'series')),
+          ],
+          if (_filter.isEmpty)
+            SliverToBoxAdapter(child: OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s, kind: kind))),
           SliverPadding(
             padding: EdgeInsets.fromLTRB(pad, 16, pad, 8),
             sliver: SliverGrid(
@@ -324,11 +391,15 @@ class _MosaicPageState extends State<MosaicPage> {
                 (c, i) {
                   final it = items[i];
                   return LayoutBuilder(
-                    builder: (c, cc) => _Poster(
-                      item: it, width: cc.maxWidth, selected: panel && it == sel,
-                      onHot: panel ? () => setState(() => _sel = it) : null,
-                      onTap: () => openItem(c, it),
-                    ),
+                    builder: (c, cc) {
+                      Widget poster(bool selected) => _Poster(
+                            item: it, width: cc.maxWidth, selected: selected,
+                            onHot: panel ? () => _select(it) : null,
+                            onTap: () => openItem(c, it),
+                          );
+                      if (!panel) return poster(false);
+                      return ValueListenableBuilder(valueListenable: _sel, builder: (_, sel, __) => poster(it == sel));
+                    },
                   );
                 },
               ),
@@ -338,13 +409,19 @@ class _MosaicPageState extends State<MosaicPage> {
           const SliverToBoxAdapter(child: SizedBox(height: 90)),
         ],
       );
-      if (!panel || sel == null) return grid;
+      if (!panel || items.isEmpty) return grid;
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Expanded(child: grid),
         Container(
           width: w > 1500 ? 400 : 350,
           decoration: BoxDecoration(color: kPanel, border: Border(left: BorderSide(color: kBorder))),
-          child: _MosaicPanel(key: ValueKey(sel.url), item: sel),
+          child: ValueListenableBuilder(
+            valueListenable: _sel,
+            builder: (_, sel, __) {
+              final it = sel ?? items.first;
+              return _MosaicPanel(key: ValueKey(it.url), item: it);
+            },
+          ),
         ),
       ]);
     });
@@ -421,7 +498,6 @@ class ImmersivePage extends StatefulWidget {
 class _ImmersivePageState extends State<ImmersivePage> {
   int _built = -1;
   List<Item> _feat = [];
-  int _i = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -429,51 +505,115 @@ class _ImmersivePageState extends State<ImmersivePage> {
     if (_built != s.libVersion) {
       _built = s.libVersion;
       _feat = _featured(s, widget.kind, 14);
-      _i = 0;
     }
     final kind = widget.kind;
-    final screen = MediaQuery.sizeOf(context);
     final groups = kind == null ? const <CatTile>[] : s.categories(kind, limit: 3);
-    return ListView(
-      key: PageStorageKey('imm-${kind ?? 'home'}-${s.libVersion}'),
-      padding: const EdgeInsets.only(bottom: 90),
-      children: [
-        if (_feat.isNotEmpty)
-          LayoutBuilder(builder: (context, c) {
-            final w = c.maxWidth;
-            final portrait = w < 700 || w < screen.height * .9;
-            final h = portrait ? (screen.height * .86).clamp(560.0, 980.0) : (screen.height - 8).clamp(460.0, 1400.0);
-            return SizedBox(height: h.toDouble(), child: _stage(context, s, w, h.toDouble(), portrait));
-          })
-        else
-          PageTitle(_pageTitle(kind)),
-        OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s, kind: kind)),
-        ...localRows(context, s, only: kind),
-        trendingRow(s, kind ?? 'movie'),
-        if (kind == null) ...[
-          OctoRow(title: 'Films en ce moment', style: CardStyle.posterSm, onMore: () => openBrowse(context, 'movie'), items: [
-            for (final it in s.recent('movie', 40)) CardData(title: it.title, image: it.logo, lib: it, fetchMeta: false, onTap: () => openItem(context, it)),
-          ]),
-          OctoRow(title: 'Séries en ce moment', style: CardStyle.posterSm, onMore: () => openBrowse(context, 'series'), items: [
-            for (final it in s.recent('series', 40)) CardData(title: it.title, image: it.logo, lib: it, fetchMeta: false, onTap: () => openItem(context, it)),
-          ]),
+    return LayoutBuilder(builder: (context, c) {
+      // hauteur réelle de la zone : l'image la remplit entièrement
+      final view = c.maxHeight.isFinite ? c.maxHeight : MediaQuery.sizeOf(context).height;
+      final w = c.maxWidth;
+      final portrait = w < 700 || w < view * .9;
+      final h = portrait ? (view * .92).clamp(560.0, 980.0) : view.clamp(420.0, 1600.0);
+      return ListView(
+        key: PageStorageKey('imm-${kind ?? 'home'}-${s.currentSource?['id']}'),
+        padding: const EdgeInsets.only(bottom: 90),
+        children: [
+          if (_feat.isNotEmpty)
+            FocusSection(
+              child: SizedBox(height: h.toDouble(), child: _ImmersiveStage(items: _feat, kind: kind, w: w, h: h.toDouble(), portrait: portrait)),
+            )
+          else
+            PageTitle(_pageTitle(kind)),
+          OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s, kind: kind)),
+          if (kind != 'series') genresRow(context, s, 'movie'),
+          if (kind != 'movie') genresRow(context, s, 'series'),
+          ...localRows(context, s, only: kind),
+          trendingRow(s, kind ?? 'movie'),
+          if (kind == null) ...[
+            OctoRow(title: 'Films en ce moment', style: CardStyle.posterSm, onMore: () => openBrowse(context, 'movie'), items: [
+              for (final it in s.recent('movie', 40)) CardData(title: it.title, image: it.logo, lib: it, fetchMeta: false, onTap: () => openItem(context, it)),
+            ]),
+            OctoRow(title: 'Séries en ce moment', style: CardStyle.posterSm, onMore: () => openBrowse(context, 'series'), items: [
+              for (final it in s.recent('series', 40)) CardData(title: it.title, image: it.logo, lib: it, fetchMeta: false, onTap: () => openItem(context, it)),
+            ]),
+          ],
+          for (final g in groups)
+            OctoRow(title: g.name, style: CardStyle.posterSm, onMore: () => openCategory(context, g), items: [
+              for (final it in s.inGroup(kind!, g.group).take(40))
+                CardData(title: it.title, image: it.logo, lib: it, fetchMeta: false, onTap: () => openItem(context, it)),
+            ]),
+          actorsRow(s),
         ],
-        for (final g in groups)
-          OctoRow(title: g.name, style: CardStyle.posterSm, onMore: () => openCategory(context, g), items: [
-            for (final it in (s.byKind[kind] ?? const <Item>[]).where((i) => i.group == g.group).take(40))
-              CardData(title: it.title, image: it.logo, lib: it, fetchMeta: false, onTap: () => openItem(context, it)),
-          ]),
-        actorsRow(s),
-      ],
-    );
+      );
+    });
+  }
+}
+
+/// La grande image et sa bande d'affiches. Changer de titre ne redessine que cette partie : la bande garde
+/// sa position et la télécommande garde sa sélection.
+class _ImmersiveStage extends StatefulWidget {
+  final List<Item> items;
+  final String? kind;
+  final double w, h;
+  final bool portrait;
+  const _ImmersiveStage({required this.items, required this.kind, required this.w, required this.h, required this.portrait});
+  @override
+  State<_ImmersiveStage> createState() => _ImmersiveStageState();
+}
+
+class _ImmersiveStageState extends State<_ImmersiveStage> {
+  int _i = 0; // affiche choisie dans la bande
+  int _shown = 0; // titre affiché en grand (suit après une courte pause)
+  Timer? _t;
+
+  @override
+  void didUpdateWidget(_ImmersiveStage old) {
+    super.didUpdateWidget(old);
+    if (identical(old.items, widget.items)) return;
+    // liste actualisée : on reste sur le même titre s'il est toujours là
+    final url = old.items[_i].url;
+    final at = widget.items.indexWhere((e) => e.url == url);
+    _t?.cancel();
+    _i = _shown = at < 0 ? 0 : at;
   }
 
-  Widget _stage(BuildContext context, AppState s, double w, double h, bool portrait) {
-    final it = _feat[_i % _feat.length];
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  void _choose(int i, {bool now = false}) {
+    if (i != _i) setState(() => _i = i);
+    _t?.cancel();
+    _t = Timer(Duration(milliseconds: now ? 0 : 220), () {
+      if (!mounted) return;
+      if (_shown != _i) setState(() => _shown = _i);
+      _preload(_i + 1);
+      _preload(_i - 1);
+    });
+  }
+
+  int get _bgWidth => (widget.w * 1.4).clamp(600, 1800).toInt();
+
+  /// Fiche et grande image des voisins chargées d'avance : passer au suivant est immédiat.
+  Future<void> _preload(int i) async {
+    if (i < 0 || i >= widget.items.length) return;
+    final m = await AppScope.read(context).meta(widget.items[i]);
+    final bd = _backdropOf(m);
+    if (!mounted || bd.isEmpty || (i - _i).abs() > 1) return;
+    await precacheImage(netImage(bd, _bgWidth), context, onError: (_, __) {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final w = widget.w, portrait = widget.portrait;
+    final small = !portrait && widget.h < 640; // TV 960 × 540, petite fenêtre : tout doit tenir au-dessus de la bande
+    final it = widget.items[_shown];
     final left = portrait ? 18.0 : (w * .06).clamp(28.0, 90.0);
     final rowW = portrait ? 96.0 : (w / 13).clamp(100.0, 150.0);
-    return _Meta(
-      key: ValueKey(it.url),
+    final stage = _Meta(
       item: it,
       builder: (m) {
         final bd = _backdropOf(m);
@@ -489,34 +629,31 @@ class _ImmersivePageState extends State<ImmersivePage> {
           child: KeyedSubtree(
             key: ValueKey('$bd|$poster'),
             child: bd.isNotEmpty
-                ? NetImg(bd, radius: 0, alignment: const Alignment(.3, -.4), cacheWidth: (w * 1.4).clamp(600, 1800).toInt())
-                : ImageFiltered(
-                    imageFilter: ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                    child: NetImg(poster, radius: 0, cacheWidth: 400),
-                  ),
+                ? NetImg(bd, radius: 0, alignment: const Alignment(.3, -.4), cacheWidth: _bgWidth)
+                : BlurredArt(poster),
           ),
         );
         final info = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text('${it.kind == 'series' ? 'SÉRIE' : 'FILM'} · ${_pageTitle(widget.kind).toUpperCase()}',
               style: const TextStyle(color: Color(0xFF5EE6D0), fontSize: 12.5, fontWeight: FontWeight.w800, letterSpacing: 1.6)),
-          const SizedBox(height: 10),
+          SizedBox(height: small ? 4 : 10),
           if (logo.isNotEmpty)
             ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: portrait ? w * .7 : 460, maxHeight: portrait ? 90 : 140),
+              constraints: BoxConstraints(maxWidth: portrait ? w * .7 : 460, maxHeight: portrait ? 90 : (small ? 64 : 140)),
               child: NetImg(hires(logo, 'w780'), fit: BoxFit.contain, radius: 0, alignment: Alignment.centerLeft,
-                  alt: () => Text(title, style: TextStyle(fontSize: portrait ? 36 : 56, fontWeight: FontWeight.w900, color: ink, height: 1))),
+                  alt: () => Text(title, style: TextStyle(fontSize: portrait ? 36 : (small ? 34 : 56), fontWeight: FontWeight.w900, color: ink, height: 1))),
             )
           else
-            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: portrait ? 36 : 58, fontWeight: FontWeight.w900, color: ink, height: 1.02, letterSpacing: -.5)),
-          const SizedBox(height: 12),
+            Text(title, maxLines: small ? 1 : 2, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: portrait ? 36 : (small ? 34 : 58), fontWeight: FontWeight.w900, color: ink, height: 1.02, letterSpacing: -.5)),
+          SizedBox(height: small ? 6 : 12),
           Text(_infoLine(it, m), style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 14, fontWeight: FontWeight.w600)),
           if (ov.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(ov, maxLines: portrait ? 3 : 4, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Color(0xFFDCE3EC), fontSize: 14.5, height: 1.5)),
+            SizedBox(height: small ? 4 : 10),
+            Text(ov, maxLines: small ? 2 : (portrait ? 3 : 4), overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: const Color(0xFFDCE3EC), fontSize: 14.5, height: small ? 1.35 : 1.5)),
           ],
-          const SizedBox(height: 16),
+          SizedBox(height: small ? 8 : 16),
           Wrap(spacing: 10, runSpacing: 10, children: [
             FilledButton.icon(
               onPressed: () => _play(context, it),
@@ -537,37 +674,21 @@ class _ImmersivePageState extends State<ImmersivePage> {
               icon: Icon(s.isFav(it.url) ? Icons.favorite : Icons.favorite_border, color: Colors.white),
             ),
           ]),
-          if (cast.isNotEmpty) ...[
-            const SizedBox(height: 16),
+          if (cast.isNotEmpty && widget.h < 480) ...[
+            // téléphone couché : pas la place pour les visages, les noms suffisent
+            const SizedBox(height: 6),
+            Text('Avec ${cast.map((p) => '${p['name']}').join(', ')}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 13)),
+          ] else if (cast.isNotEmpty) ...[
+            SizedBox(height: small ? 8 : 16),
             Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
               const Text('Avec', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
-              for (final p in cast) _Face(p, size: portrait ? 48 : 56, color: Colors.white),
+              for (final p in cast) _Face(p, size: portrait || small ? 48 : 56, color: Colors.white),
             ]),
           ],
         ]);
-        final row = SizedBox(
-          height: rowW * 1.5 + 14,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.fromLTRB(left, 6, left, 6),
-            itemCount: _feat.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 12),
-            itemBuilder: (c, i) {
-              final f = _feat[i];
-              final on = i == _i % _feat.length;
-              return Align(
-                alignment: Alignment.bottomCenter,
-                child: _Poster(
-                  item: f, width: on ? rowW : rowW * .82, caption: false, selected: on,
-                  onHot: portrait ? null : () => setState(() => _i = i),
-                  onTap: () => on ? openItem(c, f) : setState(() => _i = i),
-                ),
-              );
-            },
-          ),
-        );
         return Stack(fit: StackFit.expand, children: [
-          Positioned.fill(child: bg),
+          Positioned.fill(child: RepaintBoundary(child: bg)),
           const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -580,21 +701,53 @@ class _ImmersivePageState extends State<ImmersivePage> {
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.bottomCenter, end: Alignment.topCenter,
-                colors: [kBg, kBg.withValues(alpha: .85), kBg.withValues(alpha: 0)],
+                colors: [kBg, kBg.withValues(alpha: kBg.a * .85), kBg.withValues(alpha: 0)],
                 stops: [0, portrait ? .45 : .3, portrait ? .75 : .6],
               ),
             ),
           ),
           Positioned(
             left: left, right: portrait ? 18 : w * .4,
-            bottom: rowW * 1.5 + 44,
-            top: portrait ? null : 70,
+            bottom: rowW * 1.5 + (small ? 26 : 44),
+            top: portrait ? null : (small ? 14 : 70),
             child: Align(alignment: portrait ? Alignment.bottomLeft : Alignment.centerLeft, child: SingleChildScrollView(child: info)),
           ),
-          Positioned(left: 0, right: 0, bottom: 10, child: row),
         ]);
       },
     );
+    // La bande est à côté de la fiche, pas dedans : elle n'est pas recréée quand le titre change.
+    // Toutes les cases ont la même largeur ; la choisie grandit sans décaler ses voisines.
+    final row = SizedBox(
+      height: rowW * 1.5 + 14,
+      child: ListView.builder(
+        key: PageStorageKey('strip-${widget.kind ?? 'home'}'),
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.fromLTRB(left, 6, left, 6),
+        itemExtent: rowW + 4,
+        itemCount: widget.items.length,
+        itemBuilder: (c, i) {
+          final f = widget.items[i];
+          final on = i == _i;
+          return Align(
+            alignment: Alignment.bottomLeft,
+            child: AnimatedScale(
+              scale: on ? 1 : .86,
+              alignment: Alignment.bottomCenter,
+              duration: const Duration(milliseconds: 160),
+              child: _Poster(
+                item: f, width: rowW, caption: false, selected: on, grow: false,
+                onHot: portrait ? null : () => _choose(i),
+                onTap: () => on ? openItem(c, f) : _choose(i, now: true),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    return Stack(fit: StackFit.expand, children: [
+      stage,
+      Positioned(left: 0, right: 0, bottom: small ? 4 : 10, child: row),
+    ]);
   }
 }
 
@@ -617,11 +770,11 @@ class _MagazinePageState extends State<MagazinePage> {
     if (_built == s.libVersion) return;
     _built = s.libVersion;
     _feat = _featured(s, widget.kind, 8);
-    final pool = widget.kind == null
-        ? [...(s.byKind['movie'] ?? const <Item>[]), ...(s.byKind['series'] ?? const <Item>[])]
-        : List<Item>.of(s.byKind[widget.kind] ?? const <Item>[]);
-    pool.sort((a, b) => (double.tryParse(b.ratingStr) ?? 0).compareTo(double.tryParse(a.ratingStr) ?? 0));
-    _top = pool.where((i) => i.logo.isNotEmpty).take(5).toList();
+    final pool = [
+      for (final k in widget.kind == null ? const ['movie', 'series'] : [widget.kind!])
+        ...s.topRated(k).where((i) => i.logo.isNotEmpty).take(5),
+    ]..sort((a, b) => (double.tryParse(b.ratingStr) ?? 0).compareTo(double.tryParse(a.ratingStr) ?? 0));
+    _top = pool.take(5).toList();
     _i = 0;
   }
 
@@ -639,7 +792,7 @@ class _MagazinePageState extends State<MagazinePage> {
       final it = _feat.isEmpty ? null : _feat[_i % _feat.length];
       final wide = w >= 1100;
       return ListView(
-        key: PageStorageKey('mag-${kind ?? 'home'}-${s.libVersion}'),
+        key: PageStorageKey('mag-${kind ?? 'home'}-${s.currentSource?['id']}'),
         padding: EdgeInsets.fromLTRB(pad, phone ? 56 : 22, pad, 90),
         children: [
           Text(_pageTitle(kind).toUpperCase(),
@@ -648,7 +801,7 @@ class _MagazinePageState extends State<MagazinePage> {
           Container(height: 2, color: kInk),
           const SizedBox(height: 18),
           if (it != null)
-            wide
+            FocusSection(child: wide
                 ? IntrinsicHeight(
                     child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Expanded(flex: 165, child: _feature(context, s, it, w * .6, phone)),
@@ -662,17 +815,19 @@ class _MagazinePageState extends State<MagazinePage> {
                     _feature(context, s, it, w, phone),
                     const SizedBox(height: 22),
                     _topList(context),
-                  ]),
+                  ])),
           if (it != null) _castOfFeature(it, phone),
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Divider(color: kBorder, height: 1),
           ),
           _magRow(context, 'À voir ce soir', tonight, phone),
+          if (kind != 'series') genresRow(context, s, 'movie'),
+          if (kind != 'movie') genresRow(context, s, 'series'),
           OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s, kind: kind)),
           ...localRows(context, s, only: kind),
           for (final g in groups)
-            _magRow(context, g.name, (s.byKind[kind] ?? const <Item>[]).where((i) => i.group == g.group).take(30).toList(), phone,
+            _magRow(context, g.name, s.inGroup(kind!, g.group).take(30).toList(), phone,
                 onMore: () => openCategory(context, g)),
           actorsRow(s),
         ],
@@ -681,8 +836,8 @@ class _MagazinePageState extends State<MagazinePage> {
   }
 
   Widget _feature(BuildContext context, AppState s, Item it, double w, bool phone) {
+    // pas de clé par titre : les flèches « précédent / suivant » gardent la sélection de la télécommande
     return _Meta(
-      key: ValueKey(it.url),
       item: it,
       builder: (m) {
         final ov = '${m?['overview'] ?? ''}';
@@ -786,6 +941,7 @@ class _MagazinePageState extends State<MagazinePage> {
               SizedBox(
                 height: size * 1.25 + 52,
                 child: ListView.separated(
+                  key: PageStorageKey('cast-${it.url}'),
                   scrollDirection: Axis.horizontal,
                   itemCount: cast.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 14),
@@ -800,7 +956,7 @@ class _MagazinePageState extends State<MagazinePage> {
   Widget _magRow(BuildContext context, String title, List<Item> items, bool phone, {VoidCallback? onMore}) {
     if (items.isEmpty) return const SizedBox.shrink();
     final pw = phone ? 104.0 : 138.0;
-    return Padding(
+    return FocusSection(child: Padding(
       padding: const EdgeInsets.only(top: 22),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         InkWell(
@@ -815,6 +971,7 @@ class _MagazinePageState extends State<MagazinePage> {
         SizedBox(
           height: pw * 1.5 + 34,
           child: ListView.separated(
+            key: PageStorageKey('mag-$title'),
             scrollDirection: Axis.horizontal,
             itemCount: items.length,
             separatorBuilder: (_, __) => const SizedBox(width: 14),
@@ -822,7 +979,7 @@ class _MagazinePageState extends State<MagazinePage> {
           ),
         ),
       ]),
-    );
+    ));
   }
 }
 
@@ -921,7 +1078,18 @@ class ImmersiveRail extends StatelessWidget {
               ]),
             ),
           ),
-          profile,
+          // dernier bouton : la flèche bas ne quitte pas le menu (elle partait dans les affiches sans prévenir)
+          Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: (n, e) {
+              if (e is KeyUpEvent || e.logicalKey != LogicalKeyboardKey.arrowDown) return KeyEventResult.ignored;
+              final f = FocusManager.instance.primaryFocus;
+              final last = n.traversalDescendants.fold<FocusNode?>(null, (a, b) => a == null || b.rect.top > a.rect.top ? b : a);
+              return identical(f, last) ? KeyEventResult.handled : KeyEventResult.ignored;
+            },
+            child: profile,
+          ),
           const SizedBox(height: 12),
         ]),
       ),

@@ -13,6 +13,7 @@ import 'core/desktop.dart';
 import 'core/net.dart';
 import 'core/store.dart';
 import 'core/wallpaper.dart';
+import 'ui/focus_scroll.dart';
 import 'ui/layout.dart';
 import 'ui/profiles.dart';
 import 'ui/scope.dart';
@@ -20,13 +21,14 @@ import 'ui/shell.dart';
 import 'ui/theme.dart';
 import 'ui/update_card.dart';
 import 'ui/wallpaper.dart';
+import 'ui/widgets.dart';
 
 /// Messages courts affichés hors de tout écran (listes déposées ou ouvertes avec l'application).
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
 
 void _say(String msg) => messengerKey.currentState
   ?..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 4)));
+  ..showSnackBar(noticeBar(messengerKey.currentContext!, msg, seconds: 4));
 
 /// Ajoute des listes M3U (fichiers déposés sur la fenêtre, ou ouverts avec l'application).
 Future<void> importPlaylistFiles(AppState state, List<String> paths) async {
@@ -71,11 +73,10 @@ Future<void> main(List<String> args) async {
   // nouvelle version publiée sur GitHub : proposée au démarrage (au plus deux fois par jour)
   unawaited(state.updater.autoCheck().then((ok) {
     if (!ok) return;
-    messengerKey.currentState?.showSnackBar(SnackBar(
-      content: Text('Nouvelle version ${state.updater.latest!.version} disponible'),
-      duration: const Duration(seconds: 12),
-      action: SnackBarAction(label: 'Installer', onPressed: () => unawaited(installUpdate(state, _say))),
-    ));
+    final m = messengerKey.currentState;
+    if (m == null) return;
+    m.showSnackBar(noticeBar(m.context, 'Nouvelle version ${state.updater.latest!.version} disponible', seconds: 12,
+        action: SnackBarAction(label: 'Installer', onPressed: () => unawaited(installUpdate(state, _say)))));
   }));
   // double-clic sur un fichier .m3u, ou « Ouvrir avec IPTV Player » (ordinateur)
   final files = playlistArgs(args);
@@ -106,6 +107,7 @@ class IptvApp extends StatefulWidget {
 /// L'application n'est reconstruite que si le thème change vraiment (et non à chaque mise à jour de l'état :
 /// sinon tout l'écran se redessine sans arrêt et la navigation à la télécommande devient lourde).
 class _IptvAppState extends State<IptvApp> {
+  final _traversal = SmoothTraversalPolicy();
   late bool _light;
   late bool _paper;
   double? _veil;
@@ -173,8 +175,9 @@ class _IptvAppState extends State<IptvApp> {
           theme: _theme,
           themeAnimationDuration: Duration.zero,
           scaffoldMessengerKey: messengerKey,
+          scrollBehavior: const _AppScroll(),
           builder: (context, child) {
-            Widget ui = UiScale(child: child ?? const SizedBox());
+            Widget ui = UiScale(child: FocusTraversalGroup(policy: _traversal, child: child ?? const SizedBox()));
             if (_veil != null) {
               ui = Stack(fit: StackFit.expand, children: [
                 ColoredBox(color: kLight ? Colors.white : Colors.black),
@@ -189,6 +192,13 @@ class _IptvAppState extends State<IptvApp> {
       ),
     );
   }
+}
+
+/// Les rangées d'affiches se font aussi glisser à la souris (ordinateur).
+class _AppScroll extends MaterialScrollBehavior {
+  const _AppScroll();
+  @override
+  Set<PointerDeviceKind> get dragDevices => {...super.dragDevices, PointerDeviceKind.mouse};
 }
 
 class RootGate extends StatelessWidget {

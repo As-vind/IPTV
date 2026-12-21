@@ -7,6 +7,7 @@ import '../core/imgcache.dart';
 import '../core/meta.dart';
 import '../core/models.dart';
 import '../core/text.dart';
+import 'focus_scroll.dart';
 import 'scope.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -135,7 +136,8 @@ class _MetaBuilderState extends State<MetaBuilder> {
     _m = s.metaNow(it);
     if (_m == null) {
       s.meta(it).then((m) {
-        if (mounted && m != null) setState(() => _m = m);
+        // la sélection a pu changer entre-temps : on ignore la fiche d'un autre titre
+        if (mounted && m != null && widget.item?.url == it.url) setState(() => _m = m);
       });
     }
   }
@@ -518,7 +520,8 @@ class OctoRow extends StatelessWidget {
     final u = UiK.of(context);
     final k = u.k;
     final pad = u.phone ? 14.0 : 26.0;
-    return Padding(
+    return FocusSection(
+      child: Padding(
       padding: EdgeInsets.only(top: title.isEmpty ? 18 * clampK(k, .7, 1.2) : 26 * clampK(k, .7, 1.2)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (title.isNotEmpty)
@@ -544,6 +547,8 @@ class OctoRow extends StatelessWidget {
           return SizedBox(
             height: cardHeight(style, kk) + 6,
             child: ListView.separated(
+              // position propre à chaque rangée (sans clé, elles héritaient de celle de la page : affiches coupées)
+              key: PageStorageKey('row-${style.name}-$title-${title.isEmpty ? items.first.title : ''}'),
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.symmetric(horizontal: pad),
               itemCount: items.length,
@@ -554,6 +559,7 @@ class OctoRow extends StatelessWidget {
           );
         }),
       ]),
+      ),
     );
   }
 }

@@ -2,6 +2,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/store.dart';
+import '../core/channels.dart' show kSettingByKey;
 import 'browse.dart';
 import 'downloads_view.dart';
 import 'layout.dart';
@@ -86,52 +87,98 @@ class _ShellState extends State<Shell> implements RootNavigator {
         _ => const SizedBox.shrink(),
       };
 
-  Widget _avatarMenu(AppState s, {double size = 34, bool withName = false}) {
-    return PopupMenuButton<String>(
-      tooltip: 'Profil',
+  /// Photo du profil : ouvre le menu (profils, interface, sources, paramètres).
+  /// Un NavButton, comme le reste du menu : le contour montre quand la télécommande est dessus.
+  Widget _avatarMenu(AppState s, {double size = 34, bool withName = false}) => Builder(
+        builder: (anchor) => NavButton(
+          circle: !withName,
+          tooltip: 'Profil',
+          onTap: () => _openMenu(anchor, s),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: withName ? 14 : 4, vertical: withName ? 9 : 4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              AvatarView(s.profile!, size: size, circle: true),
+              if (withName) ...[
+                const SizedBox(width: 14),
+                Flexible(
+                  child: Text('${s.profile!['name']}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white)),
+                ),
+              ],
+            ]),
+          ),
+        ),
+      );
+
+  Future<void> _openMenu(BuildContext anchor, AppState s) async {
+    final box = anchor.findRenderObject() as RenderBox;
+    final overlay = Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
+    final at = box.localToGlobal(Offset(0, box.size.height + 4), ancestor: overlay) & box.size;
+    PopupMenuItem<String> entry(String v, IconData ic, String label) => PopupMenuItem(
+          value: v,
+          child: Row(children: [Icon(ic, size: 20, color: kText), const SizedBox(width: 12), Flexible(child: Text(label))]),
+        );
+    final v = await showMenu<String>(
+      context: context,
       color: kPanel,
-      offset: const Offset(0, 46),
-      onSelected: (v) {
-        if (v == 'switch') {
-          s.logoutProfile();
-        } else if (v == 'settings') {
-          go('settings');
-        } else if (v.startsWith('p:')) {
-          final id = v.substring(2);
-          final p = s.profiles.firstWhere((e) => e['id'] == id);
-          if ('${p['pin'] ?? ''}'.isNotEmpty) {
-            s.logoutProfile();
-          } else {
-            s.selectProfile(id);
-          }
-        }
-      },
-      itemBuilder: (_) => [
+      position: RelativeRect.fromRect(at, Offset.zero & overlay.size),
+      items: [
         for (final p in s.profiles)
           PopupMenuItem(
             value: 'p:${p['id']}',
             child: Row(children: [
               AvatarView(p, size: 26, circle: true),
               const SizedBox(width: 10),
-              Text('${p['name']}'),
+              Flexible(child: Text('${p['name']}', maxLines: 1, overflow: TextOverflow.ellipsis)),
               if (p['id'] == s.profile?['id']) const Padding(padding: EdgeInsets.only(left: 8), child: Icon(Icons.check, size: 16)),
             ]),
           ),
+        entry('switch', Icons.switch_account_outlined, 'Changer / gérer les profils'),
         const PopupMenuDivider(),
-        const PopupMenuItem(value: 'switch', child: Text('⇄  Changer / gérer les profils')),
-        const PopupMenuItem(value: 'settings', child: Text('⚙  Paramètres')),
+        entry('style', Icons.dashboard_customize_outlined, "Changer d'interface"),
+        entry('add', Icons.playlist_add, 'Ajouter une source'),
+        entry('settings', Icons.settings_outlined, 'Paramètres'),
       ],
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: withName ? 14 : 4, vertical: withName ? 9 : 4),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          AvatarView(s.profile!, size: size, circle: true),
-          if (withName) ...[
-            const SizedBox(width: 14),
-            Text('${s.profile!['name']}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: Colors.white)),
-          ],
-        ]),
-      ),
     );
+    if (v == null || !mounted) return;
+    switch (v) {
+      case 'switch':
+        s.logoutProfile();
+      case 'style':
+        await _pickStyle(s);
+      case 'add':
+        await showSourceDialog(context);
+      case 'settings':
+        go('settings');
+      default:
+        final id = v.substring(2);
+        final p = s.profiles.where((e) => e['id'] == id).firstOrNull;
+        if (p == null) return;
+        if ('${p['pin'] ?? ''}'.isNotEmpty) {
+          s.logoutProfile();
+        } else {
+          s.selectProfile(id);
+        }
+    }
+  }
+
+  /// Les quatre interfaces, sans passer par les Paramètres.
+  Future<void> _pickStyle(AppState s) async {
+    final cur = uiStyleOf(s).name;
+    final v = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(title: const Text("Choisir l'interface"), children: [
+        for (final (code, label) in kSettingByKey['ui_style']!.choices)
+          ListTile(
+            autofocus: code == cur,
+            selected: code == cur,
+            leading: Icon(code == cur ? Icons.radio_button_checked : Icons.radio_button_off),
+            title: Text(label),
+            onTap: () => Navigator.of(c).pop(code),
+          ),
+      ]),
+    );
+    if (v != null && v != cur) s.setSetting('ui_style', v);
   }
 
   @override
@@ -164,7 +211,9 @@ class _ShellState extends State<Shell> implements RootNavigator {
         for (final key in keys)
           TickerMode(
             enabled: key == _root,
-            child: _visited.contains(key) ? _page(key, collapsed) : const SizedBox.shrink(),
+            child: _visited.contains(key)
+                ? AppScope(state: s, active: key == _root, child: _page(key, collapsed))
+                : const SizedBox.shrink(),
           ),
       ],
     );
@@ -249,7 +298,22 @@ class _ShellState extends State<Shell> implements RootNavigator {
           if ((n.key != 'downloads' || s.downloadsEnabled) && (n.key != 'local' || s.localSources.isNotEmpty))
             StyleNavEntry(n.key, n.icon, n.label),
       ];
-      final profile = _avatarMenu(s, size: 32);
+      final profile = Flex(
+        direction: style == UiStyle.immersive ? Axis.vertical : Axis.horizontal,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          NavButton(
+            circle: true,
+            tooltip: 'Paramètres',
+            onTap: () => go('settings'),
+            child: SizedBox(
+              width: 44, height: 44,
+              child: Icon(Icons.settings_outlined, size: 23, color: style == UiStyle.immersive ? const Color(0xFFCBD5E1) : kInk),
+            ),
+          ),
+          _avatarMenu(s, size: 32),
+        ],
+      );
       final content = Stack(fit: StackFit.expand, children: [
         Positioned.fill(child: stack),
         if (s.loading)
@@ -337,6 +401,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
               child: ListView(padding: EdgeInsets.zero, children: [
                 for (final n in _nav)
                   if ((n.key != 'downloads' || s.downloadsEnabled) && (n.key != 'local' || s.localSources.isNotEmpty)) _navItem(n, f),
+                _navItem(const _NavDef('settings', Icons.settings_outlined, 'Paramètres'), f),
                 _profileItem(s),
               ]),
             ),
@@ -473,6 +538,8 @@ class _ShellState extends State<Shell> implements RootNavigator {
           tab('favorites', icon: Icons.favorite_border),
           if (s.downloadsEnabled) tab('downloads', icon: Icons.download_outlined),
           tab('search', icon: Icons.search),
+          tab('settings', icon: Icons.settings_outlined),
+          _avatarMenu(s, size: 28),
         ]),
       ),
     );

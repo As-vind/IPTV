@@ -857,6 +857,7 @@ class AppState extends ChangeNotifier {
     _remapSaved();
     libVersion++;
     _recentMemo.clear();
+    _derived.clear();
     prep.recent.forEach((k, v) => _recentMemo[k] = (libVersion, v));
   }
 
@@ -872,6 +873,38 @@ class AppState extends ChangeNotifier {
     _recentMemo[kind] = (libVersion, top);
     return top.take(n).toList();
   }
+
+  // Listes dérivées, calculées une fois par version de bibliothèque : les pages les relisent à chaque reconstruction.
+  final Map<String, (int, Object)> _derived = {};
+  T _memo<T extends Object>(String key, T Function() compute) {
+    final m = _derived[key];
+    if (m != null && m.$1 == libVersion) return m.$2 as T;
+    final v = compute();
+    _derived[key] = (libVersion, v);
+    return v;
+  }
+
+  /// Tous les titres d'un type, les plus récents d'abord (ne pas modifier la liste renvoyée).
+  List<Item> newestFirst(String kind) => _memo('new|$kind',
+      () => List<Item>.of(byKind[kind] ?? const [])..sort((a, b) => b.addedInt.compareTo(a.addedInt)));
+
+  /// Tous les titres d'un type, les mieux notés d'abord (ne pas modifier la liste renvoyée).
+  List<Item> topRated(String kind) => _memo('top|$kind', () {
+        final l = [for (final i in byKind[kind] ?? const <Item>[]) (double.tryParse(i.ratingStr) ?? 0, i)]
+          ..sort((a, b) => b.$1.compareTo(a.$1));
+        return [for (final e in l) e.$2];
+      });
+
+  /// Titres d'une catégorie (genre), dans l'ordre du fournisseur (ne pas modifier la liste renvoyée).
+  List<Item> inGroup(String kind, String group) =>
+      _memo('groups|$kind', () {
+        final m = <String, List<Item>>{};
+        for (final i in byKind[kind] ?? const <Item>[]) {
+          (m[i.group] ??= []).add(i);
+        }
+        return m;
+      })[group] ??
+      const [];
 
   Item? matchTitle(String kind, String title, [String original = '', String year = '']) {
     for (final t in [title, original]) {
@@ -923,7 +956,11 @@ class AppState extends ChangeNotifier {
     return pool.where(ok).take(limit).toList();
   }
 
-  List<Item> trendingChannels(int n) {
+  List<Item> trendingChannels(int n) => _memo(
+      'chan|$n|${profile?['id']}|${Object.hashAllUnordered(favorites)}|${Object.hashAll(liveHist.values)}',
+      () => _trendingChannels(n));
+
+  List<Item> _trendingChannels(int n) {
     final live = byKind['live'] ?? [];
     if (live.isEmpty) return [];
     final out = <Item>[];
