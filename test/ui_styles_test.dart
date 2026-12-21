@@ -11,6 +11,8 @@ import 'package:iptv_player/main.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'fonts.dart';
+
 /// Titres inventés : affiches, groupes et notes suffisent pour remplir chaque mise en page.
 const _films = ['Les Rives du Nord', 'Minuit à Lisbonne', 'Brume', 'Le Dernier Train', 'Opale', 'Sous la glace',
   'Kairos', "L'Horizon", 'Rouge vif', 'Marée basse', 'Le Silence', 'Nuit bleue', 'Ligne claire', 'Pierre et sel'];
@@ -32,28 +34,13 @@ String _m3u() {
   return b.toString();
 }
 
-/// Vraies polices (Roboto, icônes) : la police de test par défaut, plus large, fausserait les débordements.
-Future<void> _loadFonts() async {
-  final root = Platform.environment['FLUTTER_ROOT'] ?? '';
-  final d = Directory('$root/bin/cache/artifacts/material_fonts');
-  if (root.isEmpty || !d.existsSync()) return;
-  final roboto = FontLoader('Roboto');
-  for (final f in d.listSync().whereType<File>().where((f) => RegExp(r'Roboto-(Regular|Medium|Bold|Black)\.ttf$').hasMatch(f.path))) {
-    roboto.addFont(Future.value(ByteData.sublistView(f.readAsBytesSync())));
-  }
-  await roboto.load();
-  final icons = FontLoader('MaterialIcons')
-    ..addFont(Future.value(ByteData.sublistView(File('${d.path}/MaterialIcons-Regular.otf').readAsBytesSync())));
-  await icons.load();
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
   late AppState s;
 
   setUpAll(() async {
-    await _loadFonts();
+    await loadFonts();
     dir = await Directory.systemTemp.createTemp('iptv_styles');
     SharedPreferences.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

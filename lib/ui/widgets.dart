@@ -10,6 +10,9 @@ import '../core/store.dart';
 import '../core/text.dart';
 import 'theme.dart';
 
+/// Image du réseau (ou du cache disque) décodée à la largeur voulue.
+ImageProvider netImage(String url, int width) => ResizeImage.resizeIfNeeded(width, null, DiskImage(fitTmdb(url, width)));
+
 /// Image réseau avec emplacement de secours (initiales).
 class NetImg extends StatefulWidget {
   final String url;
@@ -19,11 +22,12 @@ class NetImg extends StatefulWidget {
   final bool circle;
   final int? cacheWidth;
   final Alignment alignment;
+  final FilterQuality filterQuality;
   /// Image de secours (ex. affiche TMDB) quand l'image du fournisseur est absente ou cassée.
   final Widget Function()? alt;
   const NetImg(this.url,
       {super.key, this.fallbackText = '', this.fit = BoxFit.cover, this.radius = 10, this.circle = false,
-      this.cacheWidth, this.alignment = Alignment.center, this.alt});
+      this.cacheWidth, this.alignment = Alignment.center, this.filterQuality = FilterQuality.medium, this.alt});
 
   @override
   State<NetImg> createState() => _NetImgState();
@@ -77,10 +81,10 @@ class _NetImgState extends State<NetImg> {
         ? (widget.alt?.call() ?? _ph())
         : Image(
             key: ValueKey('$url#$_try'),
-            image: ResizeImage.resizeIfNeeded(
-                widget.cacheWidth ?? 500, null, DiskImage(fitTmdb(url, widget.cacheWidth ?? 500))),
+            image: netImage(url, widget.cacheWidth ?? 500),
             fit: widget.fit,
             alignment: widget.alignment,
+            filterQuality: widget.filterQuality,
             gaplessPlayback: true,
             errorBuilder: (_, err, __) {
               _failed(err);
@@ -101,6 +105,15 @@ class _NetImgState extends State<NetImg> {
     if (widget.circle) return ClipOval(child: img);
     return ClipRRect(borderRadius: BorderRadius.circular(widget.radius), child: img);
   }
+}
+
+/// Affiche floutée en fond : décodée minuscule puis agrandie. Même rendu qu'un filtre de flou, mais sans le recalcul
+/// plein écran à chaque image qui faisait saccader les TV.
+class BlurredArt extends StatelessWidget {
+  final String url;
+  const BlurredArt(this.url, {super.key});
+  @override
+  Widget build(BuildContext context) => NetImg(url, radius: 0, cacheWidth: 24, filterQuality: FilterQuality.high);
 }
 
 /// Largeur de décodage d'une image = sa taille réelle à l'écran (arrondie par paliers de 40 px).
@@ -558,6 +571,7 @@ class Section extends StatelessWidget {
         SizedBox(
           height: height,
           child: ListView.separated(
+            key: PageStorageKey('section-$title'),
             scrollDirection: Axis.horizontal,
             padding: EdgeInsets.symmetric(horizontal: pad),
             itemCount: count,
@@ -636,7 +650,21 @@ class Signature extends StatelessWidget {
 void toast(BuildContext context, String msg) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 3)));
+    ..showSnackBar(noticeBar(context, msg));
+}
+
+/// Message court, en bas à droite : il ne recouvre jamais les boutons du menu (en bas à gauche) et disparaît
+/// toujours tout seul, même avec un bouton (sinon Flutter le garde affiché jusqu'à ce qu'on le ferme).
+SnackBar noticeBar(BuildContext context, String msg, {int seconds = 3, SnackBarAction? action}) {
+  final w = MediaQuery.sizeOf(context).width;
+  return SnackBar(
+    content: Text(msg),
+    duration: Duration(seconds: seconds),
+    persist: false,
+    action: action,
+    behavior: SnackBarBehavior.floating,
+    margin: EdgeInsets.fromLTRB(w > 640 ? w - 480 : 16, 0, 16, 16),
+  );
 }
 
 String hostOf(String url) => Uri.tryParse(url)?.host ?? url;

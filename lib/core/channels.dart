@@ -376,6 +376,7 @@ const List<Setting> kSettings = [
     ('all', 'ExoPlayer pour tout, y compris la TV en direct'),
     ('mpv', 'mpv pour tout (réglages luminosité / netteté)'),
   ]),
+  Setting('Vidéo', 'player_flip', "TV : retourner les menus du lecteur (seulement s'ils s'affichent à l'envers)", 'bool', false),
   Setting('Vidéo', 'vout2', 'Rendu vidéo (Android)', 'choice', 'copy', choices: [
     ('copy', 'Standard (recommandé)'),
     ('direct', 'Direct — expérimental : écran noir sur certaines TV'),

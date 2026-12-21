@@ -42,6 +42,19 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {{
+    // TV : moteur graphique Skia. Avec Impeller, des puces de TV dessinent mal l'interface posée sur la vidéo native
+    // (menus du lecteur à l'envers). Téléphones et tablettes gardent Impeller.
+    override fun getFlutterEngineFlags(): List<String> {{
+        val flags = super.getFlutterEngineFlags()
+        return if (isTv()) flags + "--enable-impeller=false" else flags
+    }}
+
+    private fun isTv(): Boolean {{
+        val ui = getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
+        return ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    }}
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
         // lecteur vidéo natif ExoPlayer (voir ExoView.kt)
@@ -49,11 +62,7 @@ class MainActivity : FlutterActivity() {{
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "iptv/system").setMethodCallHandler {{ call, result ->
             val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             when (call.method) {{
-                "isTv" -> {{
-                    val ui = getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
-                    result.success(ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
-                        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK))
-                }}
+                "isTv" -> result.success(isTv())
                 "memory" -> {{
                     val mi = ActivityManager.MemoryInfo()
                     am.getMemoryInfo(mi)

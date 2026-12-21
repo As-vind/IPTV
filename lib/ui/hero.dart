@@ -1,12 +1,12 @@
 // Grande bannière façon OCTO+ : les affiches défilent en glissant, titre (logo officiel) au milieu.
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../core/meta.dart';
 import '../core/models.dart';
 import '../core/text.dart';
+import 'focus_scroll.dart';
 import 'nav.dart';
 import 'octo.dart';
 import 'scope.dart';
@@ -25,10 +25,21 @@ class HeroBanner extends StatefulWidget {
 }
 
 class _HeroBannerState extends State<HeroBanner> {
-  late final PageController _pc = PageController(initialPage: widget.items.length * 500);
+  late final PageController _pc = PageController(initialPage: widget.items.length * 500, keepPage: false);
   late int _i = widget.items.length * 500;
   Timer? _t;
   final Map<String, Map<String, dynamic>> _meta = {};
+
+  /// Un bouton de la bannière est sélectionné à la télécommande.
+  bool get _hasFocus {
+    if (FocusManager.instance.highlightMode != FocusHighlightMode.traditional) return false;
+    var inside = false;
+    FocusManager.instance.primaryFocus?.context?.visitAncestorElements((e) {
+      inside = identical(e, context);
+      return !inside;
+    });
+    return inside;
+  }
 
   int get _n => widget.items.length;
   Item get _cur => widget.items[_i % _n];
@@ -46,6 +57,7 @@ class _HeroBannerState extends State<HeroBanner> {
     }
     _t = Timer.periodic(const Duration(seconds: 8), (_) {
       if (!mounted || !TickerMode.valuesOf(context).enabled || !_pc.hasClients) return;
+      if (_hasFocus) return; // la télécommande est sur la bannière : on ne lui retire pas son bouton
       _pc.nextPage(duration: const Duration(milliseconds: 750), curve: Curves.easeOutCubic);
     });
   }
@@ -93,10 +105,7 @@ class _HeroBannerState extends State<HeroBanner> {
     }
     final pair = phone ? null : _pairGeom(w, h, band);
     return Stack(fit: StackFit.expand, children: [
-      ImageFiltered(
-        imageFilter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-        child: NetImg(poster, radius: 0, cacheWidth: 400),
-      ),
+      BlurredArt(poster),
       Container(color: Colors.black.withValues(alpha: .35)),
       if (pair != null)
         Positioned.fromRect(
@@ -189,7 +198,7 @@ class _HeroBannerState extends State<HeroBanner> {
         ),
       ]);
 
-      return SizedBox(
+      return FocusSection(child: SizedBox(
         height: h,
         child: Stack(children: [
           Positioned.fill(
@@ -221,24 +230,22 @@ class _HeroBannerState extends State<HeroBanner> {
               ),
             ),
           ),
-          // bandeau supérieur dépoli + titre de la page
+          // titre de la page
           Positioned(
             left: 0, right: 0, top: 0, height: band,
-            child: ClipRect(
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0x6E141A22),
-                    border: Border(bottom: BorderSide(color: Colors.white.withValues(alpha: .1))),
-                  ),
-                  alignment: Alignment.bottomLeft,
-                  padding: EdgeInsets.fromLTRB(phone ? 16 : 34, 0, 16, phone ? 14 : 22),
-                  child: SafeArea(
-                    bottom: false,
-                    child: Text(widget.pageTitle,
-                        style: TextStyle(fontSize: phone ? 30 : 40, fontWeight: FontWeight.w900, color: Colors.white)),
-                  ),
+            // simple voile dégradé : l'image reste visible jusqu'en haut, sans flou recalculé à chaque image du défilement
+            child: IgnorePointer(
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                      colors: [Color(0xB0141A22), Color(0x00141A22)]),
+                ),
+                alignment: Alignment.bottomLeft,
+                padding: EdgeInsets.fromLTRB(phone ? 16 : 34, 0, 16, phone ? 14 : 22),
+                child: SafeArea(
+                  bottom: false,
+                  child: Text(widget.pageTitle,
+                      style: TextStyle(fontSize: phone ? 30 : 40, fontWeight: FontWeight.w900, color: Colors.white)),
                 ),
               ),
             ),
@@ -267,7 +274,7 @@ class _HeroBannerState extends State<HeroBanner> {
             Positioned(right: 16, top: band + (h - band) / 2 - 26, child: _arrow(Icons.chevron_right, () => _go(1))),
           ],
         ]),
-      );
+      ));
     });
   }
 

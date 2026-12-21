@@ -85,9 +85,9 @@ class ExoPlatformView(private val ctx: Context, id: Int, messenger: BinaryMessen
         try {
             when (call.method) {
                 "open" -> { open(call); result.success(null) }
-                "play" -> { player?.play(); result.success(null) }
-                "pause" -> { player?.pause(); result.success(null) }
-                "seek" -> { player?.seekTo((call.argument<Number>("ms") ?: 0).toLong()); result.success(null) }
+                "play" -> { player?.play(); sendState(); result.success(null) }
+                "pause" -> { player?.pause(); sendState(); result.success(null) }
+                "seek" -> { player?.seekTo((call.argument<Number>("ms") ?: 0).toLong()); sendState(); result.success(null) }
                 "stop" -> { player?.stop(); result.success(null) }
                 "tracks" -> result.success(tracks())
                 "select" -> { select(call); result.success(null) }
@@ -240,7 +240,7 @@ class ExoPlatformView(private val ctx: Context, id: Int, messenger: BinaryMessen
             "pos" to p.currentPosition,
             "dur" to if (dur == C.TIME_UNSET) -1L else dur,
             "buf" to p.bufferedPosition,
-            "playing" to p.isPlaying,
+            "playing" to p.isPlaying, "want" to p.playWhenReady,
             "buffering" to (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_IDLE),
             "ended" to (p.playbackState == Player.STATE_ENDED),
             "w" to (vf?.width ?: 0), "h" to (vf?.height ?: 0),
