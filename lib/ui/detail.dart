@@ -1,6 +1,5 @@
 // Fiche film / série : fond, affiche, infos, bande-annonce, saisons, épisodes, distribution.
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/models.dart';
 import '../core/store.dart';
@@ -8,6 +7,7 @@ import '../core/text.dart';
 import 'nav.dart';
 import 'scope.dart';
 import 'theme.dart';
+import 'web_link.dart';
 import 'widgets.dart';
 
 class DetailScreen extends StatefulWidget {
@@ -210,7 +210,7 @@ class _DetailScreenState extends State<DetailScreen> {
           ),
         if ('${m?['trailer'] ?? ''}'.isNotEmpty)
           OutlinedButton.icon(
-            onPressed: () => launchUrl(Uri.parse('${m!['trailer']}'), mode: LaunchMode.externalApplication),
+            onPressed: () => openWeb(context, '${m!['trailer']}', 'Bande-annonce'),
             icon: const Icon(Icons.movie_creation_outlined),
             label: const Text('Bande-annonce'),
           ),

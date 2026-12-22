@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/meta.dart';
 import '../core/jellyfin.dart';
@@ -15,6 +14,7 @@ import 'tv_field.dart';
 import '../core/store.dart';
 import 'scope.dart';
 import 'theme.dart';
+import 'web_link.dart';
 import 'widgets.dart';
 
 Future<void> showSourceDialog(BuildContext context,
@@ -572,7 +572,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Wrap(spacing: 10, runSpacing: 10, children: [
           FilledButton(onPressed: _testing ? null : () => _saveKey(s), child: Text(_testing ? 'Vérification…' : 'Tester et enregistrer')),
           OutlinedButton(
-            onPressed: () => launchUrl(Uri.parse('https://www.themoviedb.org/settings/api'), mode: LaunchMode.externalApplication),
+            onPressed: () => openWeb(context, 'https://www.themoviedb.org/settings/api', 'Obtenir une clé TMDB'),
             child: const Text('Obtenir une clé'),
           ),
         ]),
