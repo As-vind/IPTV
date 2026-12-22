@@ -33,13 +33,13 @@ export 'library.dart' show Prepared, libFingerprint, prepareLibrary, recentOf, s
 export 'sync.dart' show RefreshOut, refreshWorker;
 
 const String kAppTitle = 'IPTV Player';
-const String kAppVersion = '3.0';
+const String kAppVersion = '4.0';
 
 /// Numéro de compilation (fourni par GitHub Actions), 0 pour une compilation locale.
 const int kAppBuild = int.fromEnvironment('APP_BUILD');
 
-/// Version complète, comme sur la page Releases : « 3.0.88 ».
-const String kAppFullVersion = kAppBuild > 0 ? '$kAppVersion.$kAppBuild' : kAppVersion;
+/// Version complète, comme sur la page Releases : « 4.0.00 ».
+const String kAppFullVersion = String.fromEnvironment('APP_VERSION', defaultValue: kAppVersion);
 
 /// Clé TMDB intégrée (jaquettes, fonds, acteurs). Un secret GitHub TMDB_KEY, s'il existe, la remplace.
 const String _kTmdbDefault =

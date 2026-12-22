@@ -23,14 +23,25 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  APP_VERSION: "3.0"
+  APP_VERSION: "4.0"
+  # la compilation 101 est la 4.0.00, la suivante la 4.0.01… (le numéro de compilation, lui, ne repart jamais à zéro :
+  # Android refuse d'installer un numéro plus petit)
+  FIRST_BUILD: "101"
 
 jobs:
   verification:
     name: Vérification du code
     if: ${{ !inputs.essai }}
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }} # affichée : 4.0.00
+      name: ${{ steps.version.outputs.name }} # même version en nombres simples, pour les systèmes : 4.0.0
     steps:
+      - name: Numéro de version
+        id: version
+        run: |
+          n=$(( ${{ github.run_number }} - FIRST_BUILD ))
+          printf 'version=%s.%02d\nname=%s.%d\n' "$APP_VERSION" "$n" "$APP_VERSION" "$n" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
@@ -72,13 +83,13 @@ jobs:
       - name: Compiler l'APK
         run: |
           set +e
-          flutter build apk --release --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${APP_VERSION}.${{ github.run_number }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }} > build.txt 2>&1
+          flutter build apk --release --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${{ needs.verification.outputs.name }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=APP_VERSION=${{ needs.verification.outputs.version }} > build.txt 2>&1
           code=$?
           tail -120 build.txt
           grep -E "error:|Error:|FAILURE|What went wrong" -A3 build.txt | head -40 | while IFS= read -r l; do echo "::error::$l"; done
           exit $code
       - name: Renommer
-        run: cp build/app/outputs/flutter-apk/app-release.apk "IPTV-Player-${APP_VERSION}.${{ github.run_number }}.apk"
+        run: cp build/app/outputs/flutter-apk/app-release.apk "IPTV-Player-${{ needs.verification.outputs.version }}.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
@@ -102,7 +113,7 @@ jobs:
       - name: Compiler
         run: |
           set +e
-          flutter build ios --release --no-codesign --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${APP_VERSION}.${{ github.run_number }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }} > build.txt 2>&1
+          flutter build ios --release --no-codesign --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${{ needs.verification.outputs.name }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=APP_VERSION=${{ needs.verification.outputs.version }} > build.txt 2>&1
           code=$?
           tail -120 build.txt
           grep -E "error:|Error:|Failed" -A2 build.txt | head -40 | while IFS= read -r l; do echo "::error::$l"; done
@@ -111,7 +122,7 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/ios/iphoneos/Runner.app Payload/
-          zip -qry "IPTV-Player-${APP_VERSION}.${{ github.run_number }}.ipa" Payload
+          zip -qry "IPTV-Player-${{ needs.verification.outputs.version }}.ipa" Payload
       - uses: actions/upload-artifact@v4
         with:
           name: ios-ipa
@@ -157,14 +168,14 @@ jobs:
         if: steps.chk.outputs.ok == 'true'
         run: |
           set +e
-          flutter build appbundle --release --dart-define=STORE=true --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${APP_VERSION}.${{ github.run_number }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }} > build.txt 2>&1
+          flutter build appbundle --release --dart-define=STORE=true --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${{ needs.verification.outputs.name }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=APP_VERSION=${{ needs.verification.outputs.version }} > build.txt 2>&1
           code=$?
           tail -80 build.txt
           grep -E "error:|Error:|FAILURE|What went wrong" -A3 build.txt | head -40 | while IFS= read -r l; do echo "::error::$l"; done
           exit $code
       - name: Renommer
         if: steps.chk.outputs.ok == 'true'
-        run: cp build/app/outputs/bundle/release/app-release.aab "IPTV-Player-${APP_VERSION}.${{ github.run_number }}-google-play.aab"
+        run: cp build/app/outputs/bundle/release/app-release.aab "IPTV-Player-${{ needs.verification.outputs.version }}-google-play.aab"
       - uses: actions/upload-artifact@v4
         if: steps.chk.outputs.ok == 'true'
         with:
@@ -213,7 +224,7 @@ jobs:
       - name: Compiler (version stores)
         if: steps.chk.outputs.ok == 'true'
         run: |
-          flutter build ios --release --no-codesign --dart-define=STORE=true --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${APP_VERSION}.${{ github.run_number }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }}
+          flutter build ios --release --no-codesign --dart-define=STORE=true --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${{ needs.verification.outputs.name }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=APP_VERSION=${{ needs.verification.outputs.version }}
       - name: Archiver, signer et envoyer sur App Store Connect
         if: steps.chk.outputs.ok == 'true'
         run: |
@@ -262,20 +273,20 @@ jobs:
       - name: Compiler
         run: |
           set +e
-          flutter build windows --release --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${APP_VERSION}.${{ github.run_number }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }} > build.txt 2>&1
+          flutter build windows --release --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${{ needs.verification.outputs.name }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=APP_VERSION=${{ needs.verification.outputs.version }} > build.txt 2>&1
           code=$?
           tail -80 build.txt
           grep -E "error|Error" build.txt | head -40 | while IFS= read -r l; do echo "::error::$l"; done
           exit $code
       - name: Paquet
         run: |
-          D="IPTV Player ${APP_VERSION}.${{ github.run_number }}"
+          D="IPTV Player ${{ needs.verification.outputs.version }}"
           mkdir -p "pkg/$D" dist
           cp -r build/windows/x64/runner/Release/. "pkg/$D/"
-          (cd pkg && 7z a -tzip "../dist/IPTV-Player-${APP_VERSION}.${{ github.run_number }}-Windows-Portable.zip" "$D" > /dev/null)
+          (cd pkg && 7z a -tzip "../dist/IPTV-Player-${{ needs.verification.outputs.version }}-Windows-Portable.zip" "$D" > /dev/null)
       - name: Installateur
         run: |
-          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q "-DAppVersion=${APP_VERSION}.${{ github.run_number }}" tool/windows_installer.iss
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Q "-DAppVersion=${{ needs.verification.outputs.version }}" tool/windows_installer.iss
           ls -la dist
       - uses: actions/upload-artifact@v4
         with:
@@ -299,7 +310,7 @@ jobs:
       - name: Compiler
         run: |
           set +e
-          flutter build macos --release --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${APP_VERSION}.${{ github.run_number }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }} > build.txt 2>&1
+          flutter build macos --release --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --build-name=${{ needs.verification.outputs.name }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=APP_VERSION=${{ needs.verification.outputs.version }} > build.txt 2>&1
           code=$?
           tail -80 build.txt
           grep -E "error:|Error:|Failed" -A2 build.txt | head -40 | while IFS= read -r l; do echo "::error::$l"; done
@@ -308,7 +319,7 @@ jobs:
         run: |
           mkdir -p dist
           APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
-          ditto -c -k --keepParent "$APP" "dist/IPTV-Player-${APP_VERSION}.${{ github.run_number }}-Mac.zip"
+          ditto -c -k --keepParent "$APP" "dist/IPTV-Player-${{ needs.verification.outputs.version }}-Mac.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-macos
@@ -316,7 +327,7 @@ jobs:
 
   publication:
     name: Publication
-    needs: [android, ios, android-store, ios-store, desktop-windows, desktop-macos]
+    needs: [verification, android, ios, android-store, ios-store, desktop-windows, desktop-macos]
     # publication depuis main ; ailleurs seulement si « publier » est coché au lancement manuel
     if: always() && needs.android.result == 'success' && (github.ref == 'refs/heads/main' || inputs.publier)
     runs-on: ubuntu-latest
@@ -327,8 +338,8 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ env.APP_VERSION }}.${{ github.run_number }}
-          name: IPTV Player ${{ env.APP_VERSION }}.${{ github.run_number }}
+          tag_name: v${{ needs.verification.outputs.version }}
+          name: IPTV Player ${{ needs.verification.outputs.version }}
           body: |
             **IPTV Player** — conçu par Asvind.
 
@@ -360,7 +371,7 @@ jobs:
           set -euo pipefail
           info=$(gh api "repos/$GH_REPO/actions/runs/$RUN")
           sha=$(jq -r .head_sha <<<"$info")
-          version="$APP_VERSION.$(jq -r .run_number <<<"$info")"
+          version=$(printf '%s.%02d' "$APP_VERSION" $(( $(jq -r .run_number <<<"$info") - FIRST_BUILD )))
           gh run download "$RUN" -n android-apk -D dist
           gh run download "$RUN" -n desktop-windows -D dist
           (cd dist && sha256sum *)

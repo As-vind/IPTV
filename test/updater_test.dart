@@ -8,6 +8,9 @@ void main() {
     expect(compareVersions('3.0.88', '3.0.88'), 0);
     expect(compareVersions('3.0.9', '3.0.10'), lessThan(0), reason: 'chiffre par chiffre, pas en texte');
     expect(compareVersions('3.1', '3.0.99'), greaterThan(0));
+    expect(compareVersions('4.0.00', '3.0.100'), greaterThan(0));
+    expect(compareVersions('4.0.01', '4.0.00'), greaterThan(0));
+    expect(compareVersions('4.0.00', '4.0.00'), 0);
     expect(compareVersions('3.0.88', '3.0'), greaterThan(0));
   });
 

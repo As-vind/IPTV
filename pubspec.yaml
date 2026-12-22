@@ -1,7 +1,7 @@
 name: iptv_player
 description: "IPTV Player — TV, films et séries IPTV (M3U / Xtream) pour Android, Android TV, iPad, Windows et Mac. Conçu par Asvind."
 publish_to: "none"
-version: 3.0.0+1
+version: 4.0.0+1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
