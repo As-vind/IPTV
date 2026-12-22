@@ -9,6 +9,8 @@ import 'package:iptv_player/core/models.dart';
 import 'package:iptv_player/core/store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cleanup.dart';
+
 /// Serveur Jellyfin réduit aux requêtes utilisées, avec pagination, jetons, favoris et reprises.
 class FakeJellyfin {
   late HttpServer srv;
@@ -117,7 +119,7 @@ void main() {
   });
   tearDown(() async {
     await jf.srv.close(force: true);
-    await dir.delete(recursive: true);
+    await wipe(dir);
   });
 
   Future<AppState> open({bool iptv = true}) async {

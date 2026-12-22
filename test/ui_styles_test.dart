@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fonts.dart';
+import 'cleanup.dart';
 
 /// Titres inventés : affiches, groupes et notes suffisent pour remplir chaque mise en page.
 const _films = ['Les Rives du Nord', 'Minuit à Lisbonne', 'Brume', 'Le Dernier Train', 'Opale', 'Sous la glace',
@@ -71,7 +72,7 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     s.dispose();
-    await dir.delete(recursive: true);
+    await wipe(dir);
   });
 
   const sizes = {

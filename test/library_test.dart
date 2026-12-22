@@ -12,6 +12,8 @@ import 'package:iptv_player/core/store.dart';
 import 'package:iptv_player/core/sync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cleanup.dart';
+
 List<Item> _raw({int films = 5000}) => [
       for (final q in ['SD', 'HD', '4K'])
         Item.make('FR: Télé Élan $q', 'http://srv/live/bob/s%20ecret/$q.ts', group: 'FR | INFO', kind: 'live', logo: 'http://i/t.png', tvgId: 'elan')
@@ -39,7 +41,7 @@ String _dump(Prepared p) => jsonEncode({
 void main() {
   late Directory dir;
   setUp(() async => dir = await Directory.systemTemp.createTemp('lib'));
-  tearDown(() => dir.delete(recursive: true));
+  tearDown(() => wipe(dir));
 
   test('une bibliothèque relue est identique, sans identifiants dans les fichiers', () {
     const o = LibOptions(hidden: {'DRAME'});

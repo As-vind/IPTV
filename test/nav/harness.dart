@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../fonts.dart';
+import '../cleanup.dart';
 
 const kDown = LogicalKeyboardKey.arrowDown, kUp = LogicalKeyboardKey.arrowUp;
 const kLeft = LogicalKeyboardKey.arrowLeft, kRight = LogicalKeyboardKey.arrowRight;
@@ -68,7 +69,7 @@ class TvBench {
 
   Future<void> tearDown() async {
     s.dispose();
-    await dir.delete(recursive: true);
+    await wipe(dir);
   }
 }
 

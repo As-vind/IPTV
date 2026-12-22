@@ -8,6 +8,8 @@ import 'package:iptv_player/core/store.dart';
 import 'package:iptv_player/core/vault.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cleanup.dart';
+
 class _Mem extends Vault {
   String? text;
   bool broken;
@@ -53,7 +55,7 @@ void main() {
   });
   tearDown(() async {
     AppState.vault = const Vault();
-    await dir.delete(recursive: true);
+    await wipe(dir);
   });
 
   Future<String> saved() async => (await SharedPreferences.getInstance()).getString('config')!;
