@@ -9,9 +9,14 @@ on:
         description: "Publier dans Releases même hors de main"
         type: boolean
         default: false
+      essai:
+        description: "Version d'essai : numéro (id) d'une compilation déjà faite à publier telle quelle, sans la proposer comme mise à jour"
+        type: string
+        default: ""
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -23,6 +28,7 @@ env:
 jobs:
   verification:
     name: Vérification du code
+    if: ${{ !inputs.essai }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -337,3 +343,28 @@ jobs:
               en le signant avec votre identifiant Apple.
           files: dist/*
           make_latest: true
+
+  # Reprend les fichiers d'une compilation déjà vérifiée. L'application lit « releases/latest », qui ignore
+  # les versions d'essai : personne ne la reçoit comme mise à jour.
+  essai:
+    name: Version d'essai
+    if: ${{ inputs.essai != '' }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ inputs.essai }}
+    steps:
+      - name: Publier
+        run: |
+          set -euo pipefail
+          info=$(gh api "repos/$GH_REPO/actions/runs/$RUN")
+          sha=$(jq -r .head_sha <<<"$info")
+          version="$APP_VERSION.$(jq -r .run_number <<<"$info")"
+          gh run download "$RUN" -n android-apk -D dist
+          gh run download "$RUN" -n desktop-windows -D dist
+          (cd dist && sha256sum *)
+          test -f "dist/IPTV-Player-$version.apk"
+          gh release create "v$version" dist/* --prerelease --latest=false --target "$sha" \
+            --title "IPTV Player $version (essai)" \
+            --notes "Version d'essai, à installer soi-même : elle n'est pas proposée comme mise à jour. Android et Android TV : fichier .apk. Windows : fichier Windows-Setup.exe."
