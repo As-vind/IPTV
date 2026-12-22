@@ -182,7 +182,11 @@ class AppState extends ChangeNotifier {
     try {
       saved = _prefs.getString('config');
       if (saved != null) cfg = await _reveal(saved);
-    } catch (_) {}
+    } catch (e) {
+      log('⚠ Configuration illisible : $e');
+    }
+    // configuration absente ou illisible : la dernière sauvegarde automatique, plutôt qu'une application vide
+    if (cfg['sources'] is! List) await _recover(saved);
     final migrated = saved == null && Platform.isWindows && await _importOldWindows();
     cfg.putIfAbsent('sources', () => <dynamic>[]);
     cfg.putIfAbsent('tmdb_key', () => '');
@@ -483,6 +487,27 @@ class AppState extends ChangeNotifier {
   bool _unread = false; // coffre illisible au démarrage : à relire avant d'y écrire
   bool? _vaultOk; // nul : pas encore essayé
   bool _vaultBusy = false;
+
+  Future<void> _recover(String? unreadable) async {
+    try {
+      if (unreadable != null) await _prefs.setString('config_illisible', unreadable);
+      final d = Directory('${_dir.path}/sauvegardes');
+      if (!await d.exists()) return;
+      final all = [
+        await for (final f in d.list())
+          if (f is File && f.uri.pathSegments.last.startsWith('config-') && f.path.endsWith('.json')) f,
+      ]..sort((a, b) => b.path.compareTo(a.path));
+      for (final f in all) {
+        try {
+          final c = await _reveal(await f.readAsString());
+          if (c['sources'] is! List || c['profiles'] is! List) continue;
+          cfg = c..removeWhere((k, _) => k.startsWith('_'));
+          log('Configuration reprise de la sauvegarde ${f.uri.pathSegments.last}');
+          return;
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
 
   Future<Map<String, dynamic>> _reveal(String saved) async {
     final inside = saved.contains('"vault":true') || saved.contains('\u2039tmdb\u203a');

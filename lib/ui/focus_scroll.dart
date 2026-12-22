@@ -513,10 +513,9 @@ void _reveal(ScrollPosition pos, RenderAbstractViewport viewport, RenderObject b
 }
 
 // ---------------------------------------------------------------- touches
-/// Touches de la télécommande, avant tout le monde :
-///  • flèche maintenue : cadence régulière. Les répétitions accumulées pendant un ralentissement sont
-///    abandonnées, au lieu de faire défiler plusieurs rangées d'un coup ;
-///  • double appui en moins de 40 ms (rebond de certaines télécommandes) : un seul déplacement.
+/// Touches de la télécommande, avant tout le monde. Flèche maintenue : cadence régulière. Les répétitions
+/// accumulées pendant un ralentissement sont abandonnées, au lieu de faire défiler plusieurs rangées d'un coup.
+/// Un appui, lui, compte toujours : un appui = un déplacement.
 class RemoteKeys extends StatelessWidget {
   final Widget child;
   const RemoteKeys({super.key, required this.child});
@@ -524,10 +523,7 @@ class RemoteKeys extends StatelessWidget {
   static final _arrows = {
     LogicalKeyboardKey.arrowUp, LogicalKeyboardKey.arrowDown, LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.arrowRight,
   };
-  static const _bounce = Duration(milliseconds: 40);
   static DateTime _moved = DateTime.fromMillisecondsSinceEpoch(0);
-  static Duration _downAt = Duration.zero;
-  static LogicalKeyboardKey? _downKey;
 
   @visibleForTesting
   static KeyEventResult filter(FocusNode node, KeyEvent e) {
@@ -537,12 +533,6 @@ class RemoteKeys extends StatelessWidget {
     if (e is KeyRepeatEvent) {
       final step = k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown ? 150 : 90;
       if (now.difference(_moved).abs() < Duration(milliseconds: step)) return KeyEventResult.handled;
-    } else {
-      // heure de l'appui donnée par l'appareil (zéro quand elle est inconnue)
-      final again = e.timeStamp > Duration.zero && k == _downKey && (e.timeStamp - _downAt).abs() < _bounce;
-      _downAt = e.timeStamp;
-      _downKey = k;
-      if (again) return KeyEventResult.handled;
     }
     _moved = now;
     return KeyEventResult.ignored;

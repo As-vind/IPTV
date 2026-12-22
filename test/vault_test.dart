@@ -98,6 +98,34 @@ void main() {
     b.dispose();
   });
 
+  test('configuration illisible ou absente : reprise de la dernière sauvegarde automatique', () async {
+    for (final broken in <String?>['{"sources":[', null]) {
+      AppState.vault = _Mem();
+      SharedPreferences.setMockInitialValues({if (broken != null) 'config': broken});
+      for (final (day, text) in [('20261220', jsonEncode({..._old, 'sources': <Object>[]})), ('20261221', jsonEncode(_old)), ('20261222', 'abîmée')]) {
+        File('${dir.path}/sauvegardes/config-$day.json')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(text);
+      }
+      final a = await open();
+      expect(a.sources.length, 3, reason: 'configuration : $broken');
+      expect(a.sources.first['password'], 'S3cret!');
+      a.dispose();
+      await settle();
+    }
+  });
+
+  test('sources supprimées par la personne : elles ne reviennent pas', () async {
+    AppState.vault = _Mem();
+    SharedPreferences.setMockInitialValues({'config': jsonEncode({..._old, 'sources': <Object>[]})});
+    File('${dir.path}/sauvegardes/config-20261221.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(jsonEncode(_old));
+    final a = await open();
+    expect(a.sources, isEmpty);
+    a.dispose();
+  });
+
   test('coffre absent : rien n’est perdu', () async {
     AppState.vault = _Mem(broken: true);
     final a = await open();
