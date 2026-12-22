@@ -210,7 +210,7 @@ class _DetailScreenState extends State<DetailScreen> {
           ),
         if ('${m?['trailer'] ?? ''}'.isNotEmpty)
           OutlinedButton.icon(
-            onPressed: () => openWeb(context, '${m!['trailer']}', 'Bande-annonce'),
+            onPressed: () => openWeb(context, '${m!['trailer']}', 'Bande-annonce', app: true),
             icon: const Icon(Icons.movie_creation_outlined),
             label: const Text('Bande-annonce'),
           ),
