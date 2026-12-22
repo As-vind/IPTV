@@ -8,6 +8,7 @@ import '../core/models.dart';
 import '../core/store.dart';
 import '../core/text.dart';
 import 'browse.dart';
+import 'focus_scroll.dart';
 import 'hero.dart';
 import 'layout.dart';
 import 'nav.dart';
@@ -74,7 +75,9 @@ class _AsyncRowState extends State<AsyncRow> with AutomaticKeepAliveClientMixin 
     _res = s.listNow(widget.listName);
     if (_res == null && s.tmdbKey.isNotEmpty) {
       s.tmdbList(widget.listName, widget.compute).then((r) {
-        if (mounted) setState(() => _res = r);
+        if (!mounted) return;
+        setState(() => _res = r);
+        FocusKeeper.check(); // la rangée apparaît : la sélection reste à l'écran
       });
     }
   }
@@ -119,7 +122,8 @@ List<CardData> resumeCards(BuildContext context, AppState s, {String? kind}) {
 /// Rangées « Local » (Jellyfin) : films et séries de vos disques, bien séparés de l'IPTV.
 List<Widget> localRows(BuildContext context, AppState s, {String? only}) => [
       for (final (k, label) in const [('movie', 'Films'), ('series', 'Séries')])
-        if ((only == null || only == k) && (s.localByKind[k] ?? const []).isNotEmpty)
+        if (only == null || only == k)
+          // toujours présente, même vide : l'arrivée de Jellyfin ne décale pas les rangées suivantes
           OctoRow(
             title: '🏠 Local · $label (Jellyfin)',
             style: CardStyle.posterSm,
@@ -199,7 +203,9 @@ class _ChannelsRowState extends State<ChannelsRow> with AutomaticKeepAliveClient
     for (final c in widget.channels.take(14)) {
       if (c.streamId.isEmpty) continue;
       s.epg(c).then((p) {
-        if (p.isNotEmpty && mounted) setState(() => _epg[c.url] = p);
+        if (p.isEmpty || !mounted) return;
+        setState(() => _epg[c.url] = p);
+        FocusKeeper.check();
       });
     }
   }

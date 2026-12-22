@@ -178,7 +178,14 @@ class _IptvAppState extends State<IptvApp> {
           scaffoldMessengerKey: messengerKey,
           scrollBehavior: const _AppScroll(),
           builder: (context, child) {
-            Widget ui = UiScale(child: FocusTraversalGroup(policy: _traversal, child: child ?? const SizedBox()));
+            Widget ui = UiScale(
+              child: RemoteKeys(
+                child: FocusKeeper(
+                  changes: widget.state,
+                  child: FocusTraversalGroup(policy: _traversal, child: child ?? const SizedBox()),
+                ),
+              ),
+            );
             if (_veil != null) {
               ui = Stack(fit: StackFit.expand, children: [
                 ColoredBox(color: kLight ? Colors.white : Colors.black),

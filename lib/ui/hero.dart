@@ -198,7 +198,7 @@ class _HeroBannerState extends State<HeroBanner> {
         ),
       ]);
 
-      return FocusSection(child: SizedBox(
+      return FocusSection(id: 'hero', child: SizedBox(
         height: h,
         child: Stack(children: [
           Positioned.fill(

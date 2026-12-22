@@ -8,6 +8,7 @@ import '../core/models.dart';
 import '../core/net.dart';
 import '../core/store.dart';
 import '../core/text.dart';
+import 'focus_scroll.dart';
 import 'theme.dart';
 
 /// Image du réseau (ou du cache disque) décodée à la largeur voulue.
@@ -244,7 +245,10 @@ class _NavButtonState extends State<NavButton> {
         ),
       ),
     );
-    return widget.tooltip == null ? btn : Tooltip(message: widget.tooltip!, child: btn);
+    return FocusEntry(
+      selected: widget.selected,
+      child: widget.tooltip == null ? btn : Tooltip(message: widget.tooltip!, child: btn),
+    );
   }
 }
 

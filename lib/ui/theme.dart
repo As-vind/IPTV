@@ -268,8 +268,12 @@ bool isPhone(BuildContext context) {
 class UiK extends InheritedWidget {
   final double k;
   final bool phone;
-  const UiK({super.key, required this.k, required this.phone, required super.child});
+
+  /// Marge gauche / droite des rangées ; null = celle par défaut. Une page qui a sa propre marge la donne
+  /// ici : toutes ses rangées commencent alors au même endroit.
+  final double? inset;
+  const UiK({super.key, required this.k, required this.phone, this.inset, required super.child});
   static UiK of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<UiK>() ?? const UiK(k: 1, phone: false, child: SizedBox());
   @override
-  bool updateShouldNotify(UiK old) => old.k != k || old.phone != phone;
+  bool updateShouldNotify(UiK old) => old.k != k || old.phone != phone || old.inset != inset;
 }

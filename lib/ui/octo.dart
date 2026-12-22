@@ -519,8 +519,11 @@ class OctoRow extends StatelessWidget {
     if (items.isEmpty) return const SizedBox.shrink();
     final u = UiK.of(context);
     final k = u.k;
-    final pad = u.phone ? 14.0 : 26.0;
+    final pad = u.inset ?? (u.phone ? 14.0 : 26.0);
+    final id = 'row-${style.name}-$title-${title.isEmpty ? items.first.title : ''}';
+    final more = onMore;
     return FocusSection(
+      id: id,
       child: Padding(
       padding: EdgeInsets.only(top: title.isEmpty ? 18 * clampK(k, .7, 1.2) : 26 * clampK(k, .7, 1.2)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -548,13 +551,15 @@ class OctoRow extends StatelessWidget {
             height: cardHeight(style, kk) + 6,
             child: ListView.separated(
               // position propre à chaque rangée (sans clé, elles héritaient de celle de la page : affiches coupées)
-              key: PageStorageKey('row-${style.name}-$title-${title.isEmpty ? items.first.title : ''}'),
+              key: PageStorageKey(id),
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.symmetric(horizontal: pad),
-              itemCount: items.length,
+              itemCount: items.length + (more == null ? 0 : 1),
               clipBehavior: Clip.none,
               separatorBuilder: (_, __) => SizedBox(width: gap),
-              itemBuilder: (c, i) => OctoCard(style: style, d: items[i], k: kk),
+              itemBuilder: (c, i) => i < items.length
+                  ? OctoCard(style: style, d: items[i], k: kk)
+                  : MoreCard(size: cardImageSize(style, kk), round: style == CardStyle.actor, onTap: more!),
             ),
           );
         }),
@@ -562,6 +567,45 @@ class OctoRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Dernière case d'une rangée : ouvre la rubrique entière (le titre de la rangée ne se choisit qu'au doigt).
+class MoreCard extends StatelessWidget {
+  final Size size;
+  final bool round;
+  final double radius;
+  final VoidCallback onTap;
+  const MoreCard({super.key, required this.size, required this.onTap, this.round = false, this.radius = 12});
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: size.width,
+          height: size.height,
+          child: FocusTile(
+            radius: round ? size.width : radius,
+            onTap: onTap,
+            builder: (on) => Container(
+              decoration: BoxDecoration(
+                color: kInk.withValues(alpha: on ? .14 : .06),
+                shape: round ? BoxShape.circle : BoxShape.rectangle,
+                borderRadius: round ? null : BorderRadius.circular(radius),
+                border: Border.all(color: on ? kAccent : kInk.withValues(alpha: .16), width: on ? 3 : 1),
+              ),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.all(6),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.arrow_forward, color: kInk, size: 24),
+                  const SizedBox(height: 4),
+                  Text('Voir tout', style: TextStyle(color: kInk, fontWeight: FontWeight.w700, fontSize: 13)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 /// Titre de page (pages sans bannière).

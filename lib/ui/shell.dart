@@ -5,6 +5,7 @@ import '../core/store.dart';
 import '../core/channels.dart' show kSettingByKey;
 import 'browse.dart';
 import 'downloads_view.dart';
+import 'focus_scroll.dart';
 import 'layout.dart';
 import 'octo.dart';
 import 'pages.dart';
@@ -212,7 +213,11 @@ class _ShellState extends State<Shell> implements RootNavigator {
           TickerMode(
             enabled: key == _root,
             child: _visited.contains(key)
-                ? AppScope(state: s, active: key == _root, child: _page(key, collapsed))
+                // page cachée : ses cases ne prennent pas la sélection ; chaque page retrouve la sienne
+                ? ExcludeFocus(
+                    excluding: key != _root,
+                    child: FocusZone(child: AppScope(state: s, active: key == _root, child: _page(key, collapsed))),
+                  )
                 : const SizedBox.shrink(),
           ),
       ],
@@ -323,15 +328,15 @@ class _ShellState extends State<Shell> implements RootNavigator {
       body = Scaffold(
         body: switch (style) {
           UiStyle.immersive => Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              ImmersiveRail(entries: entries, current: _root, onGo: go, profile: profile),
+              FocusZone(child: ImmersiveRail(entries: entries, current: _root, onGo: go, profile: profile)),
               Expanded(child: content),
             ]),
           UiStyle.magazine => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              MagazineHeader(entries: entries, current: _root, onGo: go, profile: profile),
+              FocusZone(child: MagazineHeader(entries: entries, current: _root, onGo: go, profile: profile)),
               Expanded(child: content),
             ]),
           _ => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              MosaicTopBar(entries: entries, current: _root, onGo: go, profile: profile),
+              FocusZone(child: MosaicTopBar(entries: entries, current: _root, onGo: go, profile: profile)),
               Expanded(child: content),
             ]),
         },
@@ -339,12 +344,12 @@ class _ShellState extends State<Shell> implements RootNavigator {
     } else {
       body = Scaffold(
         body: Row(children: [
-          if (!collapsed) _sidebar(s, side),
+          if (!collapsed) FocusZone(child: _sidebar(s, side)),
           Expanded(
             child: Stack(children: [
               Positioned.fill(child: stack),
               if (collapsed)
-                Positioned(top: 0, left: 0, right: 0, child: SafeArea(child: Center(child: _pillBar(s)))),
+                Positioned(top: 0, left: 0, right: 0, child: SafeArea(child: Center(child: FocusZone(child: _pillBar(s))))),
               if (collapsed)
                 const Positioned(left: 14, bottom: 10, child: IgnorePointer(child: Signature(size: 17))),
               if (s.loading && collapsed)

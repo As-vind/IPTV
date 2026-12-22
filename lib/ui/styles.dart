@@ -411,8 +411,8 @@ class _MosaicPageState extends State<MosaicPage> {
       );
       if (!panel || items.isEmpty) return grid;
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Expanded(child: grid),
-        Container(
+        Expanded(child: FocusZone(child: grid)),
+        FocusZone(child: Container(
           width: w > 1500 ? 400 : 350,
           decoration: BoxDecoration(color: kPanel, border: Border(left: BorderSide(color: kBorder))),
           child: ValueListenableBuilder(
@@ -422,7 +422,7 @@ class _MosaicPageState extends State<MosaicPage> {
               return _MosaicPanel(key: ValueKey(it.url), item: it);
             },
           ),
-        ),
+        )),
       ]);
     });
   }
@@ -520,6 +520,7 @@ class _ImmersivePageState extends State<ImmersivePage> {
         children: [
           if (_feat.isNotEmpty)
             FocusSection(
+              id: 'scene',
               child: SizedBox(height: h.toDouble(), child: _ImmersiveStage(items: _feat, kind: kind, w: w, h: h.toDouble(), portrait: portrait)),
             )
           else
@@ -791,17 +792,21 @@ class _MagazinePageState extends State<MagazinePage> {
       final pad = phone ? 16.0 : (w * .03).clamp(24.0, 56.0);
       final it = _feat.isEmpty ? null : _feat[_i % _feat.length];
       final wide = w >= 1100;
-      return ListView(
+      // les rangées vont d'un bord à l'autre et portent elles-mêmes la marge : la première affiche a la place
+      // de grandir quand elle est choisie, et toutes les rubriques commencent au même endroit
+      Widget inset(Widget child) => Padding(padding: EdgeInsets.symmetric(horizontal: pad), child: child);
+      final u = UiK.of(context);
+      return UiK(k: u.k, phone: u.phone, inset: pad, child: ListView(
         key: PageStorageKey('mag-${kind ?? 'home'}-${s.currentSource?['id']}'),
-        padding: EdgeInsets.fromLTRB(pad, phone ? 56 : 22, pad, 90),
+        padding: EdgeInsets.only(top: phone ? 56 : 22, bottom: 90),
         children: [
-          Text(_pageTitle(kind).toUpperCase(),
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 2, color: kAccent)),
+          inset(Text(_pageTitle(kind).toUpperCase(),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 2, color: kAccent))),
           const SizedBox(height: 4),
-          Container(height: 2, color: kInk),
+          inset(Container(height: 2, color: kInk)),
           const SizedBox(height: 18),
           if (it != null)
-            FocusSection(child: wide
+            FocusSection(id: 'une', child: inset(wide
                 ? IntrinsicHeight(
                     child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Expanded(flex: 165, child: _feature(context, s, it, w * .6, phone)),
@@ -815,23 +820,23 @@ class _MagazinePageState extends State<MagazinePage> {
                     _feature(context, s, it, w, phone),
                     const SizedBox(height: 22),
                     _topList(context),
-                  ])),
-          if (it != null) _castOfFeature(it, phone),
+                  ]))),
+          if (it != null) _castOfFeature(it, phone, pad),
           Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: EdgeInsets.fromLTRB(pad, 8, pad, 0),
             child: Divider(color: kBorder, height: 1),
           ),
-          _magRow(context, 'À voir ce soir', tonight, phone),
+          _magRow(context, 'À voir ce soir', tonight, phone, pad),
           if (kind != 'series') genresRow(context, s, 'movie'),
           if (kind != 'movie') genresRow(context, s, 'series'),
           OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s, kind: kind)),
           ...localRows(context, s, only: kind),
           for (final g in groups)
-            _magRow(context, g.name, s.inGroup(kind!, g.group).take(30).toList(), phone,
+            _magRow(context, g.name, s.inGroup(kind!, g.group).take(30).toList(), phone, pad,
                 onMore: () => openCategory(context, g)),
           actorsRow(s),
         ],
-      );
+      ));
     });
   }
 
@@ -926,56 +931,62 @@ class _MagazinePageState extends State<MagazinePage> {
     ]);
   }
 
-  Widget _castOfFeature(Item it, bool phone) => _Meta(
+  Widget _castOfFeature(Item it, bool phone, double pad) => _Meta(
         key: ValueKey('cast-${it.url}'),
         item: it,
         builder: (m) {
           final cast = _castOf(m).take(12).toList();
           if (cast.isEmpty) return const SizedBox(height: 18);
           final size = phone ? 76.0 : 92.0;
-          return Padding(
+          return FocusSection(id: 'casting', child: Padding(
             padding: const EdgeInsets.only(top: 22, bottom: 14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Le casting', style: serif(22)),
+              Padding(padding: EdgeInsets.symmetric(horizontal: pad), child: Text('Le casting', style: serif(22))),
               const SizedBox(height: 10),
               SizedBox(
                 height: size * 1.25 + 52,
                 child: ListView.separated(
                   key: PageStorageKey('cast-${it.url}'),
                   scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.symmetric(horizontal: pad),
+                  clipBehavior: Clip.none,
                   itemCount: cast.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 14),
                   itemBuilder: (_, i) => _Face(cast[i], size: size, rect: true, showRole: true),
                 ),
               ),
             ]),
-          );
+          ));
         },
       );
 
-  Widget _magRow(BuildContext context, String title, List<Item> items, bool phone, {VoidCallback? onMore}) {
+  Widget _magRow(BuildContext context, String title, List<Item> items, bool phone, double pad, {VoidCallback? onMore}) {
     if (items.isEmpty) return const SizedBox.shrink();
     final pw = phone ? 104.0 : 138.0;
-    return FocusSection(child: Padding(
+    return FocusSection(id: 'mag-$title', child: Padding(
       padding: const EdgeInsets.only(top: 22),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        InkWell(
+        Padding(padding: EdgeInsets.symmetric(horizontal: pad), child: InkWell(
           onTap: onMore,
           canRequestFocus: false,
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Flexible(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: serif(22))),
             if (onMore != null) Icon(Icons.chevron_right, color: kAccent),
           ]),
-        ),
+        )),
         const SizedBox(height: 10),
         SizedBox(
           height: pw * 1.5 + 34,
           child: ListView.separated(
             key: PageStorageKey('mag-$title'),
             scrollDirection: Axis.horizontal,
-            itemCount: items.length,
+            padding: EdgeInsets.symmetric(horizontal: pad),
+            clipBehavior: Clip.none, // le cadre de la case choisie dépasse un peu en haut
+            itemCount: items.length + (onMore == null ? 0 : 1),
             separatorBuilder: (_, __) => const SizedBox(width: 14),
-            itemBuilder: (c, i) => _Poster(item: items[i], width: pw, radius: 3, onTap: () => openItem(c, items[i])),
+            itemBuilder: (c, i) => i < items.length
+                ? _Poster(item: items[i], width: pw, radius: 3, onTap: () => openItem(c, items[i]))
+                : MoreCard(size: Size(pw, pw * 1.5), radius: 3, onTap: onMore!),
           ),
         ),
       ]),
@@ -1078,18 +1089,7 @@ class ImmersiveRail extends StatelessWidget {
               ]),
             ),
           ),
-          // dernier bouton : la flèche bas ne quitte pas le menu (elle partait dans les affiches sans prévenir)
-          Focus(
-            canRequestFocus: false,
-            skipTraversal: true,
-            onKeyEvent: (n, e) {
-              if (e is KeyUpEvent || e.logicalKey != LogicalKeyboardKey.arrowDown) return KeyEventResult.ignored;
-              final f = FocusManager.instance.primaryFocus;
-              final last = n.traversalDescendants.fold<FocusNode?>(null, (a, b) => a == null || b.rect.top > a.rect.top ? b : a);
-              return identical(f, last) ? KeyEventResult.handled : KeyEventResult.ignored;
-            },
-            child: profile,
-          ),
+          profile,
           const SizedBox(height: 12),
         ]),
       ),
