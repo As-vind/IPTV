@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/meta.dart';
 import '../core/jellyfin.dart';
@@ -15,6 +14,7 @@ import 'tv_field.dart';
 import '../core/store.dart';
 import 'scope.dart';
 import 'theme.dart';
+import 'web_link.dart';
 import 'widgets.dart';
 
 Future<void> showSourceDialog(BuildContext context,
@@ -37,19 +37,7 @@ Future<void> showSourceDialog(BuildContext context,
       if (context.mounted) toast(context, 'Nouvelle source « ${src['name']} » ajoutée — « ${edit['name']} » est conservée.');
       return;
     }
-    final keep = {for (final k in ['epg', 'epg_auto', 'updated_ts']) if (edit.containsKey(k)) k: edit[k]};
-    final changedLink = ['type', 'url', 'server', 'user', 'password', 'live_ext'].any((k) => '${edit[k]}' != '${src[k]}');
-    edit
-      ..clear()
-      ..addAll(src)
-      ..addAll(keep)
-      ..['id'] = id;
-    s.save();
-    if (changedLink || s.currentSource?['id'] == id) {
-      unawaited(s.setSource(id, force: changedLink));
-    } else {
-      s.touch();
-    }
+    s.updateSource(edit, src);
     if (context.mounted) toast(context, 'Source « ${edit['name']} » modifiée.');
     return;
   }
@@ -584,7 +572,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Wrap(spacing: 10, runSpacing: 10, children: [
           FilledButton(onPressed: _testing ? null : () => _saveKey(s), child: Text(_testing ? 'Vérification…' : 'Tester et enregistrer')),
           OutlinedButton(
-            onPressed: () => launchUrl(Uri.parse('https://www.themoviedb.org/settings/api'), mode: LaunchMode.externalApplication),
+            onPressed: () => openWeb(context, 'https://www.themoviedb.org/settings/api', 'Obtenir une clé TMDB'),
             child: const Text('Obtenir une clé'),
           ),
         ]),
@@ -761,7 +749,8 @@ class _SourcesManager extends StatelessWidget {
                   Text(
                       src['type'] == 'xtream'
                           ? 'Compte Xtream · ${src['server']} · ${src['user']}'
-                          : src['file'] != null ? 'Fichier M3U · ${src['file']}' : 'Lien M3U · ${src['url']}',
+                          : src['type'] == 'jellyfin' ? 'Serveur Jellyfin · ${src['server']} · ${src['user']}'
+                          : src['file'] != null ? 'Fichier M3U · ${src['file']}' : 'Lien M3U · ${Uri.tryParse('${src['url']}')?.host ?? ''}',
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted, fontSize: 12.5)),
                   const SizedBox(height: 8),
                   Wrap(spacing: 8, runSpacing: 8, children: [

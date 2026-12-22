@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fonts.dart';
+import 'cleanup.dart';
 
 const _genres = ['Drame', 'Thriller', 'Horreur', 'Animation'];
 const _styles = ['classic', 'mosaic', 'immersive', 'magazine'];
@@ -66,7 +67,7 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     s.dispose();
-    await dir.delete(recursive: true);
+    await wipe(dir);
   });
 
   Future<void> settle(WidgetTester t, [int n = 4]) async {

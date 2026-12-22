@@ -4,7 +4,7 @@
 ; Les sources, profils et favoris de l'ancienne version (%APPDATA%\IPTVPlayer) sont repris au premier lancement.
 
 #ifndef AppVersion
-  #define AppVersion "3.0"
+  #define AppVersion "4.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\build\windows\x64\runner\Release"

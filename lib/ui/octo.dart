@@ -192,10 +192,10 @@ class OctoCard extends StatelessWidget {
   const OctoCard({super.key, required this.style, required this.d, required this.k, this.autofocus = false});
 
   double get _radius => switch (style) {
-        CardStyle.big => 20,
-        CardStyle.coeur => 22,
-        CardStyle.provider => 14,
-        _ => 12,
+        CardStyle.big => kRound(20),
+        CardStyle.coeur => kRound(22),
+        CardStyle.provider => kRound(14),
+        _ => kRound(12),
       };
 
   @override
@@ -222,7 +222,7 @@ class OctoCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: style == CardStyle.actor ? BoxShape.circle : BoxShape.rectangle,
                     borderRadius: style == CardStyle.actor ? null : BorderRadius.circular(_radius),
-                    border: Border.all(color: Colors.white, width: 3),
+                    border: Border.all(color: kFrame, width: 3),
                   ),
                 ),
               ),
@@ -417,19 +417,22 @@ class OctoCard extends StatelessWidget {
       case CardStyle.tileBig:
         final base = d.c1 != 0 ? Color(d.c1) : tileColor(d.title);
         final hsl = HSLColor.fromColor(base);
+        final ends = kQuiet
+            ? [kInk.withValues(alpha: .12), kInk.withValues(alpha: .07)] // pas de couleurs vives au mur
+            : [hsl.withLightness(clampK(hsl.lightness + .1, 0, 1)).toColor(), hsl.withLightness(clampK(hsl.lightness - .25, 0, 1)).toColor()];
         return Container(
           width: sz.width, height: sz.height,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(_radius),
             gradient: LinearGradient(
-              colors: [hsl.withLightness(clampK(hsl.lightness + .1, 0, 1)).toColor(), hsl.withLightness(clampK(hsl.lightness - .25, 0, 1)).toColor()],
+              colors: ends,
               begin: Alignment.topLeft, end: Alignment.bottomRight,
             ),
-            border: Border.all(color: Colors.white.withValues(alpha: .24), width: 1.2),
+            border: Border.all(color: Colors.white.withValues(alpha: kQuiet ? .1 : .24), width: 1.2),
           ),
           padding: EdgeInsets.fromLTRB(14 * f, 10 * f, 12 * f, 10 * f),
           child: Stack(children: [
-            if (style == CardStyle.tileBig)
+            if (style == CardStyle.tileBig && !kQuiet)
               Positioned(right: 0, top: 0, child: Text(catEmoji(d.title), style: TextStyle(fontSize: 40 * f))),
             if (d.sub.isNotEmpty && style == CardStyle.tileBig)
               Positioned(left: 0, top: 0, right: 60 * f,
@@ -438,7 +441,7 @@ class OctoCard extends StatelessWidget {
             Align(
               alignment: Alignment.bottomLeft,
               child: Text(d.title, maxLines: 2, overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: (style == CardStyle.tileBig ? 17 : 13) * f,
+                  style: TextStyle(fontWeight: titleWeight(), fontSize: (style == CardStyle.tileBig ? 17 : (kQuiet ? 14.5 : 13)) * f,
                       color: Colors.white, height: 1.15)),
             ),
           ]),
@@ -519,8 +522,11 @@ class OctoRow extends StatelessWidget {
     if (items.isEmpty) return const SizedBox.shrink();
     final u = UiK.of(context);
     final k = u.k;
-    final pad = u.phone ? 14.0 : 26.0;
+    final pad = u.inset ?? (u.phone ? 14.0 : 26.0);
+    final id = 'row-${style.name}-$title-${title.isEmpty ? items.first.title : ''}';
+    final more = onMore;
     return FocusSection(
+      id: id,
       child: Padding(
       padding: EdgeInsets.only(top: title.isEmpty ? 18 * clampK(k, .7, 1.2) : 26 * clampK(k, .7, 1.2)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -533,7 +539,7 @@ class OctoRow extends StatelessWidget {
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(
                   child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: (u.phone ? 19 : 23) * clampK(k, .85, 1.3), fontWeight: FontWeight.w800, color: kInk)),
+                      style: TextStyle(fontSize: (u.phone ? 19 : 23) * clampK(k, .85, 1.3), fontWeight: titleWeight(), color: kInk)),
                 ),
                 if (onMore != null) Padding(padding: EdgeInsets.only(left: 4, top: 2), child: Icon(Icons.chevron_right, color: kMuted)),
               ]),
@@ -548,13 +554,15 @@ class OctoRow extends StatelessWidget {
             height: cardHeight(style, kk) + 6,
             child: ListView.separated(
               // position propre à chaque rangée (sans clé, elles héritaient de celle de la page : affiches coupées)
-              key: PageStorageKey('row-${style.name}-$title-${title.isEmpty ? items.first.title : ''}'),
+              key: PageStorageKey(id),
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.symmetric(horizontal: pad),
-              itemCount: items.length,
+              itemCount: items.length + (more == null ? 0 : 1),
               clipBehavior: Clip.none,
               separatorBuilder: (_, __) => SizedBox(width: gap),
-              itemBuilder: (c, i) => OctoCard(style: style, d: items[i], k: kk),
+              itemBuilder: (c, i) => i < items.length
+                  ? OctoCard(style: style, d: items[i], k: kk)
+                  : MoreCard(size: cardImageSize(style, kk), radius: kRound(12), round: style == CardStyle.actor, onTap: more!),
             ),
           );
         }),
@@ -562,6 +570,45 @@ class OctoRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Dernière case d'une rangée : ouvre la rubrique entière (le titre de la rangée ne se choisit qu'au doigt).
+class MoreCard extends StatelessWidget {
+  final Size size;
+  final bool round;
+  final double radius;
+  final VoidCallback onTap;
+  const MoreCard({super.key, required this.size, required this.onTap, this.round = false, this.radius = 12});
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: size.width,
+          height: size.height,
+          child: FocusTile(
+            radius: round ? size.width : radius,
+            onTap: onTap,
+            builder: (on) => Container(
+              decoration: BoxDecoration(
+                color: kInk.withValues(alpha: on ? .14 : .06),
+                shape: round ? BoxShape.circle : BoxShape.rectangle,
+                borderRadius: round ? null : BorderRadius.circular(radius),
+                border: Border.all(color: on ? kAccent : kInk.withValues(alpha: .16), width: on ? 3 : 1),
+              ),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.all(6),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.arrow_forward, color: kInk, size: 24),
+                  const SizedBox(height: 4),
+                  Text('Voir tout', style: TextStyle(color: kInk, fontWeight: FontWeight.w700, fontSize: 13)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 /// Titre de page (pages sans bannière).
@@ -573,12 +620,14 @@ class PageTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final u = UiK.of(context);
+    final named = kQuiet && !u.phone; // « Galerie » : le menu du haut écrit déjà le nom de la page en grand
+    if (named && right == null) return const SizedBox(height: 12);
     return Padding(
-      padding: EdgeInsets.fromLTRB(u.phone ? 16 : 34, top, u.phone ? 12 : 30, 14),
+      padding: EdgeInsets.fromLTRB(u.inset ?? (u.phone ? 16 : 34), named ? 8 : top, u.phone ? 12 : u.inset ?? 30, 14),
       child: Row(children: [
         Expanded(
-          child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: u.phone ? 28 : 38, fontWeight: FontWeight.w900, color: kInk)),
+          child: named ? const SizedBox() : Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: u.phone ? 28 : 38, fontWeight: kQuiet ? FontWeight.w300 : FontWeight.w900, color: kInk)),
         ),
         if (right != null) right!,
       ]),

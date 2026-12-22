@@ -36,7 +36,10 @@ bool debugForceExo = false;
 class _PlayerScreenState extends State<PlayerScreen> {
   // mpv n'est créé que s'il sert vraiment : avec ExoPlayer (films sur Android), le démarrage est plus rapide.
   Player? _mk;
-  Player get _player => _mk ??= _listenMpv(Player());
+  Player get _player => _mk ??= () {
+        MediaKit.ensureInitialized(); // seulement maintenant : inutile de charger mpv au démarrage de l'application
+        return _listenMpv(Player());
+      }();
   late final VideoController _ctrl = VideoController(_player, configuration: _videoConfig());
 
   /// Android : « Direct » = la puce vidéo dessine elle-même l'image à l'écran (4K/HDR fluides, très peu de
@@ -329,6 +332,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _open(int i, {bool resume = true}) async {
     _saveProgress();
+    _tellServer((_seekTo ?? _pos).inMilliseconds, stop: true);
     _takeHere();
     final pr = widget.items[i].kind == 'live' ? null : _s.progressOf(widget.items[i].url);
     final from = resume && pr != null && pr['done'] != true && ((pr['pos'] as num?) ?? 0) > 30000
@@ -904,6 +908,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final here = _seekTo ?? _pos;
     if (_live || _dur <= Duration.zero || here <= Duration.zero) return;
     _s.saveProgress(_cur, here.inMilliseconds, _dur.inMilliseconds);
+    _tellServer(here.inMilliseconds);
+  }
+
+  /// Serveur Jellyfin : prévenu au début, toutes les 10 s, et à la fin.
+  String _told = '';
+  DateTime _toldAt = DateTime(2000);
+  void _tellServer(int ms, {bool stop = false}) {
+    final it = _cur;
+    if (!jellyfinIsDirect(it.url)) return;
+    final first = _told != it.url;
+    if (stop ? first : !first && DateTime.now().difference(_toldAt).inSeconds < 10) return;
+    _told = stop ? '' : it.url;
+    _toldAt = DateTime.now();
+    _s.reportPlayback(it, ms, stop ? 'Stopped' : (first ? '' : 'Progress'), paused: !_want);
   }
 
   void _onEnded() {
@@ -911,7 +929,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _endedHandled = true;
     _takeHere();
     if (_index >= widget.items.length - 1) setState(() => _want = false);
-    if (_dur > Duration.zero) _s.saveProgress(_cur, _dur.inMilliseconds, _dur.inMilliseconds);
+    if (_dur > Duration.zero) {
+      _s.saveProgress(_cur, _dur.inMilliseconds, _dur.inMilliseconds);
+      _tellServer(_dur.inMilliseconds, stop: true);
+    }
     if (_index < widget.items.length - 1) {
       Future.delayed(const Duration(milliseconds: 800), () {
         if (mounted) _open(_index + 1);
@@ -1262,6 +1283,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _saveProgress();
+    _tellServer((_seekTo ?? _pos).inMilliseconds, stop: true);
     _hideT?.cancel();
     _osdT?.cancel();
     _seekT?.cancel();

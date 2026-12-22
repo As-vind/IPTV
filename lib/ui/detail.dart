@@ -1,6 +1,5 @@
 // Fiche film / série : fond, affiche, infos, bande-annonce, saisons, épisodes, distribution.
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/models.dart';
 import '../core/store.dart';
@@ -8,6 +7,7 @@ import '../core/text.dart';
 import 'nav.dart';
 import 'scope.dart';
 import 'theme.dart';
+import 'web_link.dart';
 import 'widgets.dart';
 
 class DetailScreen extends StatefulWidget {
@@ -129,8 +129,8 @@ class _DetailScreenState extends State<DetailScreen> {
       prettyGroup(widget.item.group),
     ].where((e) => e.isNotEmpty && e != 'null').join('   ·   ');
     final cast = ((m?['cast'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).where((c) => '${c['name']}'.isNotEmpty).toList();
-    final similar = (s.byKind[widget.item.kind] ?? [])
-        .where((i) => i.group == widget.item.group && i.url != widget.item.url)
+    final similar = s.inGroup(widget.item.kind, s.shownGroups(widget.item).first)
+        .where((i) => i.url != widget.item.url)
         .take(30)
         .toList();
     final fav = s.isFav(widget.item.url);
@@ -156,7 +156,7 @@ class _DetailScreenState extends State<DetailScreen> {
     final info = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Text(_series ? 'SÉRIE' : 'FILM', style: TextStyle(color: kAccent, fontWeight: FontWeight.w900, letterSpacing: 2, fontSize: 12)),
       const SizedBox(height: 4),
-      Text(_title, style: TextStyle(fontSize: wide ? 36 : 26, fontWeight: FontWeight.w900, color: Colors.white, height: 1.1)),
+      Text(_title, style: TextStyle(fontSize: wide ? (kQuiet ? 46 : 36) : (kQuiet ? 32 : 26), fontWeight: kQuiet ? FontWeight.w300 : FontWeight.w900, color: Colors.white, height: 1.1)),
       if ('${m?['tagline'] ?? ''}'.isNotEmpty)
         Padding(padding: const EdgeInsets.only(top: 6),
             child: Text('« ${m!['tagline']} »', style: const TextStyle(fontStyle: FontStyle.italic, color: Color(0xFFC9CBD6)))),
@@ -193,28 +193,41 @@ class _DetailScreenState extends State<DetailScreen> {
           ])),
         ),
       const SizedBox(height: 16),
+      // une clé par bouton : quand la bande-annonce arrive, la sélection reste sur le bouton choisi
       Wrap(spacing: 10, runSpacing: 10, children: [
         FilledButton.icon(
+          key: const ValueKey('play'),
           autofocus: true,
-          onPressed: (_series && nSeasons == 0) ? null : () => _play(s),
+          // actif pendant le chargement : la sélection s'y pose dès l'ouverture de la fiche
+          onPressed: _series && nSeasons == 0 ? (_loading ? () {} : null) : () => _play(s),
           icon: const Icon(Icons.play_arrow),
           label: Text(playLabel),
         ),
         if (showRestart)
-          OutlinedButton.icon(onPressed: () => _play(s, restart: true), icon: const Icon(Icons.replay), label: const Text('Depuis le début')),
+          OutlinedButton.icon(key: const ValueKey('restart'), onPressed: () => _play(s, restart: true), icon: const Icon(Icons.replay), label: const Text('Depuis le début')),
+        for (final other in s.alternates(widget.item).take(3))
+          OutlinedButton.icon(
+            key: ValueKey(other.url),
+            onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => DetailScreen(item: other))),
+            icon: Icon(s.isLocal(other) ? Icons.home_work_outlined : Icons.live_tv_outlined),
+            label: Text('Aussi sur ${s.isLocal(other) ? s.sourceName(other) : prettyGroup(other.group)}'),
+          ),
         if ('${m?['trailer'] ?? ''}'.isNotEmpty)
           OutlinedButton.icon(
-            onPressed: () => launchUrl(Uri.parse('${m!['trailer']}'), mode: LaunchMode.externalApplication),
+            key: const ValueKey('trailer'),
+            onPressed: () => openWeb(context, '${m!['trailer']}', 'Bande-annonce', app: true),
             icon: const Icon(Icons.movie_creation_outlined),
             label: const Text('Bande-annonce'),
           ),
         OutlinedButton.icon(
+          key: const ValueKey('list'),
           onPressed: () => s.toggleFavorite(widget.item.url),
           icon: Icon(fav ? Icons.favorite : Icons.favorite_border, color: fav ? kAccent : null),
           label: Text(fav ? 'Dans Ma liste' : 'Ma liste'),
         ),
         if (s.downloadsEnabled)
         AnimatedBuilder(
+          key: const ValueKey('download'),
           animation: s.downloads,
           builder: (c, _) => OutlinedButton.icon(
             onPressed: (_series && nSeasons == 0) ? null : () => _download(s),
@@ -225,6 +238,7 @@ class _DetailScreenState extends State<DetailScreen> {
       ]),
     ]);
 
+    final shade = kQuiet ? Pal.gallery.bg : const Color(0xFF0E1016);
     final header = Stack(children: [
       Positioned.fill(
         child: backdrop.isNotEmpty
@@ -236,7 +250,7 @@ class _DetailScreenState extends State<DetailScreen> {
       Positioned.fill(
         child: DecoratedBox(
           decoration: BoxDecoration(
-            gradient: LinearGradient(colors: [kBg, Color(0xCC0E1016), Color(0x220E1016)], stops: [0, .5, 1]),
+            gradient: LinearGradient(colors: [kBg, shade.withValues(alpha: .8), shade.withValues(alpha: .13)], stops: [0, .5, 1]),
           ),
         ),
       ),
@@ -244,7 +258,7 @@ class _DetailScreenState extends State<DetailScreen> {
         child: DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                colors: [Color(0x880E1016), Color(0x000E1016), kBg], stops: [0, .35, 1]),
+                colors: [shade.withValues(alpha: .53), shade.withValues(alpha: 0), kBg], stops: [0, .35, 1]),
           ),
         ),
       ),
@@ -252,7 +266,7 @@ class _DetailScreenState extends State<DetailScreen> {
         padding: EdgeInsets.fromLTRB(pad, wide ? 90 : 80, pad, 12),
         child: wide
             ? Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                SizedBox(width: 220, height: 330, child: NetImg(poster, fallbackText: _title, radius: 14, cacheWidth: 500)),
+                SizedBox(width: 220, height: 330, child: NetImg(poster, fallbackText: _title, radius: kRound(14), cacheWidth: 500)),
                 const SizedBox(width: 30),
                 Expanded(child: info),
               ])
@@ -269,7 +283,7 @@ class _DetailScreenState extends State<DetailScreen> {
         if (_series && seasons.isNotEmpty) ...[
           Padding(
             padding: EdgeInsets.fromLTRB(pad, 22, pad, 10),
-            child: const Text('Épisodes', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            child: Text('Épisodes', style: TextStyle(fontSize: 20, fontWeight: titleWeight())),
           ),
           SizedBox(
             height: 44,
@@ -386,6 +400,7 @@ class _DetailScreenState extends State<DetailScreen> {
         Padding(
           padding: EdgeInsets.symmetric(horizontal: pad - 8, vertical: 2),
           child: FocusTile(
+            grow: false,
             onTap: () => playItems(context, _episodeItems(_season), j),
             builder: (on) {
               final e = eps[j];

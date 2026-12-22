@@ -361,6 +361,8 @@ const List<Setting> kSettings = [
   Setting('Lecture', 'reconnect', 'Reconnexion automatique', 'bool', true),
   Setting('Lecture', 'fallback', 'Basculer vers un autre flux / une qualité inférieure en cas de blocage', 'bool', true),
   Setting('Chaînes', 'dedupe', 'Regrouper les chaînes en double (SD, HD, FHD, 4K)', 'bool', true),
+  Setting('Lecture', 'jf_sync', 'Jellyfin : partager favoris et reprises avec vos autres appareils (premier profil)', 'bool', true),
+  Setting('Affichage', 'merge_sources', 'Ne pas répéter un titre présent à la fois dans Jellyfin et dans la liste IPTV', 'bool', true),
   Setting('Chaînes', 'quality', 'Qualité des chaînes', 'choice', 'auto', choices: [
     ('auto', "AUTO (selon le débit, l'écran et la stabilité)"),
     ('4k', '4K'),
@@ -445,6 +447,7 @@ const List<Setting> kSettings = [
     ('mosaic', 'Mosaïque (grille d\'affiches et fiche à droite)'),
     ('immersive', 'Plein écran (grande image et affiches en bas)'),
     ('magazine', 'Magazine (clair, façon journal)'),
+    ('gallery', 'Galerie (sobre, les œuvres au mur)'),
   ]),
   Setting('Affichage', 'ui_theme', 'Thème', 'choice', 'dark', choices: [
     ('dark', 'Sombre'),
@@ -671,12 +674,14 @@ Future<(int, int)> cleanCache(List<Directory> dirs, int maxMb, {int maxAgeDays =
       if (e is! File) continue;
       try {
         final st = await e.stat();
-        if (now.difference(st.modified).inDays > maxAgeDays) {
+        // dernière utilisation : une affiche regardée souvent n'est jamais retirée parce qu'elle est ancienne
+        final used = st.accessed.isAfter(st.modified) ? st.accessed : st.modified;
+        if (now.difference(used).inDays > maxAgeDays) {
           await e.delete();
           removed++;
           freed += st.size;
         } else {
-          files.add((st.modified, st.size, e));
+          files.add((used, st.size, e));
         }
       } catch (_) {}
     }

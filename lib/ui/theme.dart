@@ -7,10 +7,13 @@ const kRed = Color(0xFFE8252C);
 /// qui renvoient celles du thème actif : changer de thème change toute l'application.
 class Pal {
   final bool light;
+
+  /// Interface « Galerie » : police Jost, titres légers, angles nets, aucune couleur vive.
+  final bool quiet;
   final Color bg, bar, sideTop, sideBottom, card, card2, border, border2, text, ink, muted, soft;
   final Color panel, surf, hi, focus, sel, ph1, ph2, phText, heroFade, field, accent, blue;
   const Pal({
-    required this.light, required this.bg, required this.bar, required this.sideTop, required this.sideBottom,
+    required this.light, this.quiet = false, required this.bg, required this.bar, required this.sideTop, required this.sideBottom,
     required this.card, required this.card2, required this.border, required this.border2, required this.text,
     required this.ink, required this.muted, required this.soft, required this.panel, required this.surf,
     required this.hi, required this.focus, required this.sel, required this.ph1, required this.ph2,
@@ -46,6 +49,16 @@ class Pal {
     sel: Color(0xFFA3241B), ph1: Color(0xFFE9E3D9), ph2: Color(0xFFDAD2C5), phText: Color(0xFF8C8478),
     heroFade: Color(0xFF1A1714), field: Color(0xFFFFFFFF), accent: Color(0xFFA3241B), blue: Color(0xFF1A1714),
   );
+
+  /// Galerie : mur peint vert anglais, cartels ivoire (interface « Galerie » ; chaque salle a sa teinte, voir kRooms).
+  static const gallery = Pal(
+    light: false, quiet: true, bg: Color(0xFF1F2B28), bar: Color(0xFF1F2B28), sideTop: Color(0xFF2A3834), sideBottom: Color(0xFF18221F),
+    card: Color(0xFF2B3935), card2: Color(0xFF273430), border: Color(0xFF3A4A45), border2: Color(0xFF52655F),
+    text: Color(0xFFE4E6E0), ink: Color(0xFFF7F4EA), muted: Color(0xFFA9B4AE), soft: Color(0xFFC9D0C9),
+    panel: Color(0xFF26332F), surf: Color(0xFF26332F), hi: Color(0xFF3B4C47), focus: Color(0xFFF7F4EA),
+    sel: Color(0xFFAD5B3A), ph1: Color(0x24F7F4EA), ph2: Color(0x12F7F4EA), phText: Color(0xFF8A9891),
+    heroFade: Color(0xFF1F2B28), field: Color(0xFF26332F), accent: Color(0xFFD4805C), blue: Color(0xFFAD5B3A),
+  );
 }
 
 Pal _pal = Pal.dark;
@@ -55,7 +68,7 @@ Pal _pal = Pal.dark;
 Pal _veiled(Pal p, double veil) {
   final a = veil.clamp(0.0, 1.0);
   return Pal(
-    light: p.light, bg: p.bg.withValues(alpha: a), bar: p.bar.withValues(alpha: (a + .25).clamp(0.0, 1.0)),
+    light: p.light, quiet: p.quiet, bg: p.bg.withValues(alpha: a), bar: p.bar.withValues(alpha: (a + .25).clamp(0.0, 1.0)),
     sideTop: p.sideTop.withValues(alpha: (a + .3).clamp(0.0, 1.0)), sideBottom: p.sideBottom.withValues(alpha: (a + .3).clamp(0.0, 1.0)),
     card: p.card, card2: p.card2, border: p.border, border2: p.border2, text: p.text, ink: p.ink, muted: p.muted, soft: p.soft,
     panel: p.panel, surf: p.surf, hi: p.hi, focus: p.focus, sel: p.sel, ph1: p.ph1, ph2: p.ph2, phText: p.phText,
@@ -63,10 +76,10 @@ Pal _veiled(Pal p, double veil) {
   );
 }
 
-/// Active la palette sombre, claire ou papier (appelé avant de reconstruire l'interface).
+/// Active la palette sombre, claire, papier ou galerie (appelé avant de reconstruire l'interface).
 /// [veil] : opacité du fond des pages quand un fond d'écran est affiché (null = pas de fond d'écran).
-void setPalette(bool light, {bool paper = false, double? veil}) {
-  final p = paper ? Pal.paper : (light ? Pal.lightPal : Pal.dark);
+void setPalette(bool light, {bool paper = false, bool gallery = false, double? veil}) {
+  final p = gallery ? Pal.gallery : paper ? Pal.paper : (light ? Pal.lightPal : Pal.dark);
   _pal = veil == null ? p : _veiled(p, veil);
 }
 
@@ -74,6 +87,19 @@ void setPalette(bool light, {bool paper = false, double? veil}) {
 bool get kWallpaperOn => _pal.bg.a < 1;
 
 bool get kLight => _pal.light;
+
+/// Interface « Galerie » : les composants communs prennent une allure plus calme.
+bool get kQuiet => _pal.quiet;
+
+/// Police et graisse des grands titres (rangées, pages, fiches).
+const kGalleryFont = 'Jost';
+FontWeight titleWeight([FontWeight usual = FontWeight.w800]) => kQuiet ? FontWeight.w400 : usual;
+
+/// Arrondi des cases et des affiches : angles nets, comme une œuvre encadrée, dans « Galerie ».
+double kRound(double usual) => kQuiet ? 3 : usual;
+
+/// Cadre de la case choisie.
+Color get kFrame => kQuiet ? _pal.focus : Colors.white;
 Color get kBg => _pal.bg;
 Color get kBar => _pal.bar;
 Color get kSideTop => _pal.sideTop;
@@ -99,11 +125,14 @@ Color get kField => _pal.field;
 Color get kAccent => _pal.accent; // bleu vif en sombre, bleu nuit doux en clair
 Color get kBlue => _pal.blue;
 
-ThemeData buildTheme({bool light = false, bool paper = false, double? veil}) {
-  if (paper) light = true;
-  setPalette(light, paper: paper, veil: veil);
+ThemeData buildTheme({bool light = false, bool paper = false, bool gallery = false, double? veil}) {
+  light = !gallery && (light || paper);
+  setPalette(light, paper: paper, gallery: gallery, veil: veil);
   final p = _pal;
+  final font = p.quiet ? kGalleryFont : null;
+  final OutlinedBorder button = p.quiet ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(3)) : const StadiumBorder();
   final base = ThemeData(
+    fontFamily: font,
     brightness: light ? Brightness.light : Brightness.dark,
     useMaterial3: true,
     scaffoldBackgroundColor: p.bg,
@@ -131,10 +160,10 @@ ThemeData buildTheme({bool light = false, bool paper = false, double? veil}) {
         foregroundColor: p.ink, iconTheme: IconThemeData(color: p.ink)),
     dialogTheme: DialogThemeData(backgroundColor: p.panel, surfaceTintColor: Colors.transparent),
     popupMenuTheme: PopupMenuThemeData(color: p.panel, surfaceTintColor: Colors.transparent,
-        textStyle: TextStyle(color: p.text, fontSize: 14)),
+        textStyle: TextStyle(fontFamily: font, color: p.text, fontSize: 14)),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: light ? const Color(0xFF17233F) : const Color(0xFF1C2029),
-      contentTextStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+      contentTextStyle: TextStyle(fontFamily: font, color: Colors.white, fontWeight: FontWeight.w600),
       behavior: SnackBarBehavior.floating,
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -150,11 +179,11 @@ ThemeData buildTheme({bool light = false, bool paper = false, double? veil}) {
     // Bouton principal : blanc sur sombre, bleu plein sur clair.
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: light ? p.sel : Colors.white,
+        backgroundColor: light ? p.sel : (p.quiet ? p.ink : Colors.white),
         foregroundColor: light ? Colors.white : Colors.black,
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-        shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+        shape: button,
+        textStyle: TextStyle(fontFamily: font, fontWeight: p.quiet ? FontWeight.w500 : FontWeight.w800, fontSize: 15),
       ).copyWith(
         side: WidgetStateBorderSide.resolveWith(
             (st) => st.contains(WidgetState.focused) ? BorderSide(color: light ? p.focus : kAccent, width: 4) : BorderSide.none),
@@ -166,8 +195,8 @@ ThemeData buildTheme({bool light = false, bool paper = false, double? veil}) {
         backgroundColor: p.ink.withValues(alpha: 0.06),
         side: BorderSide(color: p.ink.withValues(alpha: 0.25)),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+        shape: button,
+        textStyle: TextStyle(fontFamily: font, fontWeight: p.quiet ? FontWeight.w400 : FontWeight.w600, fontSize: 15),
       ).copyWith(
         side: WidgetStateBorderSide.resolveWith((st) => st.contains(WidgetState.focused)
             ? BorderSide(color: p.focus, width: 3)
@@ -190,6 +219,7 @@ ThemeData buildTheme({bool light = false, bool paper = false, double? veil}) {
         return BorderSide(color: p.border2, width: 1.2);
       }),
       labelStyle: WidgetStateTextStyle.resolveWith((st) => TextStyle(
+          fontFamily: font,
           color: st.contains(WidgetState.selected) ? Colors.white : p.text,
           fontWeight: st.contains(WidgetState.selected) ? FontWeight.w800 : FontWeight.w500)),
       checkmarkColor: Colors.white,
@@ -202,7 +232,7 @@ ThemeData buildTheme({bool light = false, bool paper = false, double? veil}) {
         foregroundColor: WidgetStatePropertyAll(light ? p.sel : Colors.white),
         side: WidgetStateBorderSide.resolveWith(
             (st) => st.contains(WidgetState.focused) ? BorderSide(color: p.focus, width: 3) : BorderSide.none),
-        shape: const WidgetStatePropertyAll(StadiumBorder()),
+        shape: WidgetStatePropertyAll(button),
         padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 18, vertical: 12)),
       ),
     ),
@@ -232,7 +262,8 @@ ThemeData buildTheme({bool light = false, bool paper = false, double? veil}) {
       ),
     ),
     listTileTheme: ListTileThemeData(selectedColor: p.sel, iconColor: p.ink, textColor: p.text),
-    focusColor: p.ink.withValues(alpha: 0.16),
+    // menus déroulants et listes : ligne choisie bien visible de loin
+    focusColor: p.sel.withValues(alpha: light ? .3 : .65),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: p.sel, linearTrackColor: p.ink.withValues(alpha: .12)),
   );
 }
@@ -268,8 +299,12 @@ bool isPhone(BuildContext context) {
 class UiK extends InheritedWidget {
   final double k;
   final bool phone;
-  const UiK({super.key, required this.k, required this.phone, required super.child});
+
+  /// Marge gauche / droite des rangées ; null = celle par défaut. Une page qui a sa propre marge la donne
+  /// ici : toutes ses rangées commencent alors au même endroit.
+  final double? inset;
+  const UiK({super.key, required this.k, required this.phone, this.inset, required super.child});
   static UiK of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<UiK>() ?? const UiK(k: 1, phone: false, child: SizedBox());
   @override
-  bool updateShouldNotify(UiK old) => old.k != k || old.phone != phone;
+  bool updateShouldNotify(UiK old) => old.k != k || old.phone != phone || old.inset != inset;
 }

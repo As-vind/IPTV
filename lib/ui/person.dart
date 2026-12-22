@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
 import '../core/text.dart';
+import 'focus_scroll.dart';
 import 'nav.dart';
 import 'scope.dart';
 import 'theme.dart';
@@ -96,7 +97,7 @@ class _PersonScreenState extends State<PersonScreen> {
     series.sort((a, b) => avail(a).compareTo(avail(b)));
     final pw = PosterCard.width(context);
 
-    Widget creditRow(String title, List<Map<String, dynamic>> lst) => Section(
+    Widget creditRow(String title, List<Map<String, dynamic>> lst) => FocusFirst(child: Section(
           title: title,
           height: pw * 1.5 + 46,
           count: lst.length > 60 ? 60 : lst.length,
@@ -117,7 +118,7 @@ class _PersonScreenState extends State<PersonScreen> {
               ]),
             );
           },
-        );
+        ));
 
     return Scaffold(
       appBar: AppBar(title: Text(widget.name)),
@@ -135,7 +136,7 @@ class _PersonScreenState extends State<PersonScreen> {
                 child: Column(crossAxisAlignment: wide ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
                   Text('ACTEUR · ACTRICE', style: TextStyle(color: kAccent, fontWeight: FontWeight.w900, letterSpacing: 2, fontSize: 12)),
                   const SizedBox(height: 4),
-                  Text('${m?['name'] ?? widget.name}', style: TextStyle(fontSize: wide ? 34 : 26, fontWeight: FontWeight.w900)),
+                  Text('${m?['name'] ?? widget.name}', style: TextStyle(fontSize: wide ? (kQuiet ? 46 : 34) : 26, fontWeight: kQuiet ? FontWeight.w300 : FontWeight.w900)),
                   if (bits.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(bits.join('   ·   '), style: TextStyle(color: kMuted))),
                   const SizedBox(height: 10),
                   if (_loading) Text('Connexion à TMDB…', style: TextStyle(color: kMuted)),
@@ -168,10 +169,10 @@ class _PersonScreenState extends State<PersonScreen> {
           ),
         ),
         if (local.isNotEmpty)
-          Section(
+          FocusFirst(child: Section(
             title: 'Dans votre liste', height: pw * 1.5 + 46, count: local.length,
             itemBuilder: (c, i) => PosterCard(item: local[i], onTap: () => openItem(c, local[i])),
-          ),
+          )),
         if (films.isNotEmpty) creditRow('Filmographie · Films', films),
         if (series.isNotEmpty) creditRow('Filmographie · Séries', series),
       ]),

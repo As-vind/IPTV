@@ -240,11 +240,12 @@ void main() {
       // les deux BFM (HD / SD) regroupées en une chaîne
       expect(r1.prep!.byKind['live'], hasLength(1));
       expect(r1.prep!.byKind['live']!.first.qlabels, 'HD · SD');
-      expect(File(cache).existsSync(), isTrue);
+      expect(File('${dir.path}/src.raw').existsSync(), isTrue);
+      expect(File('${dir.path}/src.lib').existsSync(), isTrue);
       final r2 = await refreshWorker({...args, 'oldFp': r1.fp});
       inWorker = false;
       expect(r2.prep, isNull);
-      expect(r2.raw, isEmpty);
+      expect(r2.count, 4);
     } finally {
       await dir.delete(recursive: true);
     }

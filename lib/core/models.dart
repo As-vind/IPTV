@@ -1,5 +1,8 @@
 // Modèles de données : éléments (chaîne, film, série) et épisodes.
+import 'dart:convert';
+
 import 'countries.dart';
+import 'text.dart';
 
 class Ep {
   String name;
@@ -50,6 +53,11 @@ class Variant {
   final String group;
   final List<String> opts;
   const Variant({required this.url, required this.name, required this.q, this.group = '', this.opts = const []});
+
+  List<Object> toJson() => [url, name, q, group, if (opts.isNotEmpty) opts];
+  factory Variant.fromJson(List<dynamic> j) => Variant(
+      url: '${j[0]}', name: '${j[1]}', q: (j[2] as num).toInt(), group: '${j[3]}',
+      opts: j.length > 4 ? [for (final o in j[4] as List) '$o'] : const []);
 }
 
 class Item {
@@ -65,16 +73,61 @@ class Item {
   String added;
   String tvgId;
   List<String> opts;
-  Map<String, List<Ep>>? episodes; // séries reconstituées depuis une liste M3U
 
-  // Champs calculés (non sauvegardés)
+  /// Genres donnés par la source (Jellyfin), séparés par « | » ; vide pour l'IPTV (la catégorie en tient lieu).
+  String genres;
+
+  /// Identifiants publics du titre (« tmdb:603 imdb:tt0133093 ») : même titre dans deux sources.
+  String ids;
+
+  /// Épisodes d'une série reconstituée depuis une liste M3U (ou Jellyfin). Lus du cache au premier accès :
+  /// ouvrir une grosse liste ne décode pas des dizaines de milliers d'épisodes que personne ne regarde.
+  Map<String, List<Ep>>? _episodes;
+  String episodesJson = '';
+  Map<String, List<Ep>>? get episodes {
+    if (_episodes == null && episodesJson.isNotEmpty) {
+      _episodes = epsFrom(jsonDecode(episodesJson));
+      episodesJson = '';
+    }
+    return _episodes;
+  }
+
+  set episodes(Map<String, List<Ep>>? v) {
+    _episodes = v;
+    episodesJson = '';
+  }
+
+  // Champs calculés
   String title = '';
   String year = '';
-  String q = '';
+
+  /// Texte de recherche (minuscules sans accents), calculé à la première recherche.
+  String? _q;
+  String get q => _q ??= norm('$name $title');
+  set q(String v) => _q = v;
   String ratingStr = '';
   String sub = '';
   // Chaînes regroupées (non sauvegardé)
-  List<Variant> variants = [];
+  List<Variant>? _variants;
+  String variantsJson = '';
+  int vq = -1; // qualité de l'unique flux d'une chaîne relue du cache (-1 = pas de flux noté)
+  List<Variant> get variants {
+    final v = _variants;
+    if (v != null) return v;
+    if (variantsJson.isNotEmpty) {
+      _variants = [for (final x in jsonDecode(variantsJson) as List) Variant.fromJson(x as List)];
+      variantsJson = '';
+    } else {
+      _variants = vq < 0 ? [] : [Variant(url: url, name: name, q: vq, group: group, opts: opts)];
+    }
+    return _variants!;
+  }
+
+  set variants(List<Variant> v) {
+    _variants = v;
+    variantsJson = '';
+  }
+
   String ckey = '';
   String qlabels = '';
   bool grouped = false;
@@ -92,8 +145,11 @@ class Item {
     this.added = '',
     this.tvgId = '',
     this.opts = const [],
-    this.episodes,
-  }) : country = country ?? detectCountry(group: group, name: name);
+    this.genres = '',
+    this.ids = '',
+    Map<String, List<Ep>>? episodes,
+  })  : _episodes = episodes,
+        country = country ?? detectCountry(group: group, name: name);
 
   static Item make(String name, String url,
       {String? logo, String? group, String kind = 'live', String? country, String streamId = '',
@@ -111,8 +167,8 @@ class Item {
 
   Item copy() => Item(
         name: name, url: url, logo: logo, group: group, kind: kind, country: country, streamId: streamId,
-        seriesId: seriesId, rating: rating, added: added, tvgId: tvgId, opts: opts, episodes: episodes,
-      );
+        seriesId: seriesId, rating: rating, added: added, tvgId: tvgId, opts: opts, genres: genres, ids: ids, episodes: _episodes,
+      )..episodesJson = episodesJson;
 
   Map<String, dynamic> toJson() => {
         'name': name, 'url': url, 'logo': logo, 'group': group, 'kind': kind, 'country': country,
@@ -122,18 +178,15 @@ class Item {
         if (added.isNotEmpty) 'added': added,
         if (tvgId.isNotEmpty) 'tvg_id': tvgId,
         if (opts.isNotEmpty) 'opts': opts,
+        if (genres.isNotEmpty) 'genres': genres,
+        if (ids.isNotEmpty) 'ids': ids,
         if (episodes != null)
           'episodes': episodes!.map((k, v) => MapEntry(k, v.map((e) => e.toJson()).toList())),
       };
 
   factory Item.fromJson(Map<String, dynamic> j) {
-    Map<String, List<Ep>>? eps;
     final e = j['episodes'];
-    if (e is Map) {
-      eps = e.map((k, v) => MapEntry('$k', ((v as List?) ?? const [])
-          .map((x) => Ep.fromJson(Map<String, dynamic>.from(x as Map)))
-          .toList()));
-    }
+    final eps = e is Map ? epsFrom(e) : null;
     return Item(
       name: '${j['name'] ?? ''}',
       url: '${j['url'] ?? ''}',
@@ -147,9 +200,31 @@ class Item {
       added: '${j['added'] ?? ''}',
       tvgId: '${j['tvg_id'] ?? ''}',
       opts: ((j['opts'] as List?) ?? const []).map((x) => '$x').toList(),
+      genres: '${j['genres'] ?? ''}',
+      ids: '${j['ids'] ?? ''}',
       episodes: eps,
     );
   }
+
+  /// Catégories où le titre est rangé : celle du fournisseur, ou tous les genres donnés par Jellyfin.
+  List<String> get groups => genres.isEmpty ? [group] : genres.split('|');
+
+  static Map<String, List<Ep>> epsFrom(dynamic e) => (e as Map).map((k, v) => MapEntry(
+      '$k', [for (final x in (v as List?) ?? const []) Ep.fromJson(Map<String, dynamic>.from(x as Map))]));
+
+  /// Épisodes en texte, sans les décoder s'ils viennent du cache.
+  String get episodesText => episodesJson.isNotEmpty
+      ? episodesJson
+      : _episodes == null
+          ? ''
+          : jsonEncode(_episodes!.map((k, v) => MapEntry(k, [for (final x in v) x.toJson()])));
+
+  /// Flux d'une chaîne regroupée en texte ; vide si un seul flux ([vq] suffit alors).
+  String get variantsText =>
+      variantsJson.isNotEmpty || (_variants?.length ?? 0) < 2 ? variantsJson : jsonEncode(_variants);
+
+  /// Qualité de l'unique flux (-1 = plusieurs flux, ou aucun).
+  int get singleQuality => _variants == null ? vq : (_variants!.length == 1 ? _variants!.first.q : -1);
 }
 
 /// Élément à lire dans le lecteur (chaîne, film ou épisode).

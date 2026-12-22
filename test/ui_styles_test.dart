@@ -1,4 +1,4 @@
-// Les quatre interfaces (Classique, Mosaïque, Plein écran, Magazine) s'affichent sans débordement
+// Les cinq interfaces (Classique, Mosaïque, Plein écran, Magazine, Galerie) s'affichent sans débordement
 // sur téléphone, tablette, ordinateur et TV, avec les affiches, les fiches et les acteurs.
 import 'dart:convert';
 import 'dart:io';
@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fonts.dart';
+import 'cleanup.dart';
 
 /// Titres inventés : affiches, groupes et notes suffisent pour remplir chaque mise en page.
 const _films = ['Les Rives du Nord', 'Minuit à Lisbonne', 'Brume', 'Le Dernier Train', 'Opale', 'Sous la glace',
@@ -71,7 +72,7 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     s.dispose();
-    await dir.delete(recursive: true);
+    await wipe(dir);
   });
 
   const sizes = {
@@ -84,7 +85,7 @@ void main() {
     'grand écran': (Size(2560, 1440), 1.0),
   };
 
-  for (final style in ['classic', 'mosaic', 'immersive', 'magazine']) {
+  for (final style in ['classic', 'mosaic', 'immersive', 'magazine', 'gallery']) {
     for (final e in sizes.entries) {
       testWidgets('$style · ${e.key}', (t) async {
         t.view.physicalSize = e.value.$1;

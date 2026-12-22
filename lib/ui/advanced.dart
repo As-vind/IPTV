@@ -10,7 +10,6 @@ import 'package:qr/qr.dart';
 
 import '../core/channels.dart';
 import '../core/desktop.dart';
-import '../core/models.dart';
 import '../core/store.dart';
 import '../core/text.dart';
 import 'scope.dart';
@@ -233,8 +232,7 @@ class MaintenanceCard extends StatelessWidget {
     return Wrap(spacing: 10, runSpacing: 10, children: [
       OutlinedButton.icon(
         onPressed: () {
-          final cur = s.currentSource?['id'];
-          if (cur != null) s.setSource('$cur', force: true);
+          s.refreshAll();
           toast(context, 'Actualisation de la liste…');
         },
         icon: const Icon(Icons.refresh),
@@ -242,7 +240,7 @@ class MaintenanceCard extends StatelessWidget {
       ),
       OutlinedButton.icon(
         onPressed: () async {
-          final favs = (s.byKind['live'] ?? const <Item>[]).where((i) => s.isFav(i.url)).toList();
+          final favs = [for (final u in s.favorites) if (s.byUrl[u] case final it? when it.kind == 'live') it];
           final list = favs.isNotEmpty ? favs : s.trendingChannels(30);
           toast(context, 'Vérification de ${list.length} chaîne(s)…');
           final (ok, bad) = await s.checkItems(list);

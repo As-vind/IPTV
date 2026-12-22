@@ -8,6 +8,7 @@ import '../core/models.dart';
 import '../core/store.dart';
 import '../core/text.dart';
 import 'browse.dart';
+import 'focus_scroll.dart';
 import 'hero.dart';
 import 'layout.dart';
 import 'nav.dart';
@@ -74,7 +75,9 @@ class _AsyncRowState extends State<AsyncRow> with AutomaticKeepAliveClientMixin 
     _res = s.listNow(widget.listName);
     if (_res == null && s.tmdbKey.isNotEmpty) {
       s.tmdbList(widget.listName, widget.compute).then((r) {
-        if (mounted) setState(() => _res = r);
+        if (!mounted) return;
+        setState(() => _res = r);
+        FocusKeeper.check(); // la rangée apparaît : la sélection reste à l'écran
       });
     }
   }
@@ -119,7 +122,8 @@ List<CardData> resumeCards(BuildContext context, AppState s, {String? kind}) {
 /// Rangées « Local » (Jellyfin) : films et séries de vos disques, bien séparés de l'IPTV.
 List<Widget> localRows(BuildContext context, AppState s, {String? only}) => [
       for (final (k, label) in const [('movie', 'Films'), ('series', 'Séries')])
-        if ((only == null || only == k) && (s.localByKind[k] ?? const []).isNotEmpty)
+        if (only == null || only == k)
+          // toujours présente, même vide : l'arrivée de Jellyfin ne décale pas les rangées suivantes
           OctoRow(
             title: '🏠 Local · $label (Jellyfin)',
             style: CardStyle.posterSm,
@@ -199,7 +203,9 @@ class _ChannelsRowState extends State<ChannelsRow> with AutomaticKeepAliveClient
     for (final c in widget.channels.take(14)) {
       if (c.streamId.isEmpty) continue;
       s.epg(c).then((p) {
-        if (p.isNotEmpty && mounted) setState(() => _epg[c.url] = p);
+        if (p.isEmpty || !mounted) return;
+        setState(() => _epg[c.url] = p);
+        FocusKeeper.check();
       });
     }
   }
@@ -350,8 +356,8 @@ class _HomePageState extends State<HomePage> {
   Set<String> _new = {};
 
   void _prepare(AppState s) {
-    if (_built == s.libVersion) return;
-    _built = s.libVersion;
+    if (_built == s.showVersion) return;
+    _built = s.showVersion;
     final news = [...s.recent('movie', 10), ...s.recent('series', 8)];
     final pool = news.where((i) => i.logo.isNotEmpty).toList()..shuffle(Random());
     _hero = pool.take(7).toList();
@@ -362,15 +368,6 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     if (s.sources.isEmpty) return const _Welcome();
-    if (s.items.isEmpty && s.localItems.isNotEmpty && (s.iptvSources.isEmpty || !s.loading)) {
-      // seulement Jellyfin (ou liste IPTV pas encore là) : la partie locale s'affiche quand même
-      return ListView(padding: const EdgeInsets.only(bottom: 90), children: [
-        const PageTitle('Accueil'),
-        const SearchEntry(scope: 'local'),
-        OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s)),
-        ...localRows(context, s),
-      ]);
-    }
     if (s.items.isEmpty) return const _Loading();
     final style = uiStyleOf(s);
     if (style != UiStyle.classic) return StyledPage(kind: null, style: style);
@@ -381,14 +378,14 @@ class _HomePageState extends State<HomePage> {
       padding: const EdgeInsets.only(bottom: 90),
       children: [
         if (_hero.isNotEmpty)
-          HeroBanner(key: ValueKey('hero-home-${s.libVersion}'), pageTitle: 'Accueil', items: _hero, newUrls: _new,
+          HeroBanner(key: ValueKey('hero-home-${s.showVersion}'), pageTitle: 'Accueil', items: _hero, newUrls: _new,
               collapsed: widget.collapsed)
         else
           const PageTitle('Accueil'),
         const SearchEntry(),
         OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s)),
         ...localRows(context, s),
-        ChannelsRow(key: ValueKey('ch-${s.libVersion}'), title: 'Les chaînes du moment', channels: s.trendingChannels(24),
+        ChannelsRow(key: ValueKey('ch-${s.showVersion}'), title: 'Les chaînes du moment', channels: s.trendingChannels(24),
             onMore: () => openRoot(context, 'live')),
         trendingRow(s, 'movie'),
         OctoRow(title: 'Films en ce moment', style: CardStyle.posterSm, onMore: () => openBrowse(context, 'movie'), items: [
@@ -425,8 +422,8 @@ class _MediaPageState extends State<MediaPage> {
   List<Item> _fav = [];
 
   void _prepare(AppState s) {
-    if (_built == s.libVersion) return;
-    _built = s.libVersion;
+    if (_built == s.showVersion) return;
+    _built = s.showVersion;
     final pool = s.recent(widget.kind, 20).where((i) => i.logo.isNotEmpty).toList()..shuffle(Random());
     _hero = pool.take(7).toList();
     final all = s.byKind[widget.kind] ?? [];
@@ -443,8 +440,6 @@ class _MediaPageState extends State<MediaPage> {
     if (all.isEmpty) {
       return ListView(children: [
         PageTitle(title, top: widget.collapsed ? 96 : 38),
-        if (s.localItems.isNotEmpty) SearchEntry(scope: kind),
-        ...localRows(context, s, only: kind),
         Padding(
           padding: const EdgeInsets.all(34),
           child: emptyLibrary(s, s.loading ? 'Chargement…' : 'Rien ici pour le moment.'),
@@ -466,7 +461,7 @@ class _MediaPageState extends State<MediaPage> {
       padding: const EdgeInsets.only(bottom: 90),
       children: [
         if (_hero.isNotEmpty)
-          HeroBanner(key: ValueKey('hero-$kind-${s.libVersion}'), pageTitle: title, items: _hero,
+          HeroBanner(key: ValueKey('hero-$kind-${s.showVersion}'), pageTitle: title, items: _hero,
               newUrls: recent.map((e) => e.url).toSet(), collapsed: widget.collapsed)
         else
           PageTitle(title, top: widget.collapsed ? 96 : 38),
@@ -550,8 +545,8 @@ class LivePage extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 90),
       children: [
         SafeArea(bottom: false, child: header),
-        ChannelsRow(key: ValueKey('now-${s.libVersion}'), title: 'Les chaînes du moment', channels: trending),
-        ChannelsRow(key: ValueKey('next-${s.libVersion}'), title: "À ne pas manquer aujourd'hui", channels: trending, next: true),
+        ChannelsRow(key: ValueKey('now-${s.showVersion}'), title: 'Les chaînes du moment', channels: trending),
+        ChannelsRow(key: ValueKey('next-${s.showVersion}'), title: "À ne pas manquer aujourd'hui", channels: trending, next: true),
         OctoRow(title: '', style: CardStyle.tile, items: [
           CardData(title: 'Chaînes par catégories', c1: 0xFF2A3140,
               onTap: () => openCategory(context, const CatTile(kind: 'live', name: 'Chaînes par catégories', special: true))),
@@ -564,7 +559,7 @@ class LivePage extends StatelessWidget {
         ]),
         for (final g in top)
           ChannelsRow(
-            key: ValueKey('g-${g.group}-${s.libVersion}'),
+            key: ValueKey('g-${g.group}-${s.showVersion}'),
             title: g.name, epg: false, onMore: () => openCategory(context, g),
             channels: s.inGroup('live', g.group).take(40).toList(),
           ),

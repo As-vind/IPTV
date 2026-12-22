@@ -13,6 +13,7 @@ import 'store.dart';
 
 const kReleasesPage = 'https://github.com/As-vind/IPTV/releases/latest';
 const _kLatestApi = 'https://api.github.com/repos/As-vind/IPTV/releases/latest';
+const _kAllApi = 'https://api.github.com/repos/As-vind/IPTV/releases?per_page=10';
 
 /// Version publiée sur GitHub.
 class Release {
@@ -20,7 +21,19 @@ class Release {
   final String notes;
   final String page;
   final Map<String, String> assets; // nom du fichier → lien de téléchargement
-  const Release(this.version, this.notes, this.page, this.assets);
+  final bool trial; // version d'essai, proposée seulement à qui le demande
+  const Release(this.version, this.notes, this.page, this.assets, {this.trial = false});
+
+  /// La plus récente des versions publiées, essais compris, qui a un fichier pour cet appareil.
+  static Release? newest(List<dynamic> all, String os) {
+    Release? best;
+    for (final j in all.whereType<Map<String, dynamic>>()) {
+      if (j['draft'] == true) continue;
+      final r = Release.fromJson(j);
+      if (r.assetFor(os) != null && (best == null || compareVersions(r.version, best.version) > 0)) best = r;
+    }
+    return best;
+  }
 
   factory Release.fromJson(Map<String, dynamic> j) => Release(
         '${j['tag_name'] ?? ''}'.replaceFirst(RegExp(r'^v'), ''),
@@ -30,6 +43,7 @@ class Release {
           for (final a in (j['assets'] as List? ?? const []))
             if (a is Map) '${a['name']}': '${a['browser_download_url']}',
         },
+        trial: j['prerelease'] == true,
       );
 
   /// Fichier à installer sur cet appareil (APK, installateur Windows, Mac, iPad), ou null.
@@ -72,6 +86,14 @@ class Updater extends ChangeNotifier {
   double? progress; // téléchargement en cours (0 → 1)
   DateTime? checkedAt;
 
+  /// Versions d'essai proposées aussi (Paramètres → Mises à jour) ; non par défaut.
+  bool get trials => s.pset['update_trials'] == true;
+
+  Future<void> setTrials(bool v) async {
+    s.setSetting('update_trials', v);
+    await check();
+  }
+
   /// Une version plus récente que celle-ci est publiée.
   bool get available => latest != null && compareVersions(latest!.version, kAppFullVersion) > 0;
 
@@ -81,9 +103,10 @@ class Updater extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      final txt = await getText(_kLatestApi,
-          headers: const {'Accept': 'application/vnd.github+json'}, timeout: const Duration(seconds: 20));
-      latest = Release.fromJson(Map<String, dynamic>.from(jsonDecode(txt) as Map));
+      Future<dynamic> ask(String url) async => jsonDecode(await getText(url,
+          headers: const {'Accept': 'application/vnd.github+json'}, timeout: const Duration(seconds: 20)));
+      final trial = trials ? Release.newest(await ask(_kAllApi) as List, Platform.operatingSystem) : null;
+      latest = trial ?? Release.fromJson(Map<String, dynamic>.from(await ask(_kLatestApi) as Map));
       checkedAt = DateTime.now();
       s.cfg['update_checked'] = checkedAt!.millisecondsSinceEpoch;
       s.save();

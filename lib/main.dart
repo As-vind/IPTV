@@ -7,7 +7,6 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
 
 import 'core/desktop.dart';
 import 'core/net.dart';
@@ -46,7 +45,6 @@ Future<void> importPlaylistFiles(AppState state, List<String> paths) async {
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   await Desktop.init();
-  MediaKit.ensureInitialized();
   HttpOverrides.global = LaxHttpOverrides();
   final state = AppState();
   await state.init();
@@ -98,8 +96,12 @@ class IptvApp extends StatefulWidget {
     return false;
   }
 
-  /// L'interface « Magazine » a sa propre palette claire, couleur papier.
-  static bool wantsPaper(AppState s) => '${s.pset['ui_style'] ?? 'classic'}' == 'magazine';
+  /// « Magazine » (papier) et « Galerie » (mur peint) ont leur propre palette ; les autres suivent le thème choisi.
+  static String ownLook(AppState s) => switch ('${s.pset['ui_style'] ?? 'classic'}') {
+        'magazine' => 'paper',
+        'gallery' => 'gallery',
+        _ => '',
+      };
 
   @override
   State<IptvApp> createState() => _IptvAppState();
@@ -110,7 +112,7 @@ class IptvApp extends StatefulWidget {
 class _IptvAppState extends State<IptvApp> {
   final _traversal = SmoothTraversalPolicy();
   late bool _light;
-  late bool _paper;
+  late String _look;
   double? _veil;
   String _wall = '';
   late ThemeData _theme;
@@ -127,7 +129,7 @@ class _IptvAppState extends State<IptvApp> {
   @override
   void initState() {
     super.initState();
-    _apply(IptvApp.wantsLight(widget.state), IptvApp.wantsPaper(widget.state));
+    _apply(IptvApp.wantsLight(widget.state), IptvApp.ownLook(widget.state));
     widget.state.addListener(_onState);
   }
 
@@ -137,12 +139,12 @@ class _IptvAppState extends State<IptvApp> {
     super.dispose();
   }
 
-  void _apply(bool light, bool paper) {
-    _paper = paper;
-    _light = light || paper;
+  void _apply(bool light, String look) {
+    _look = look;
+    light = _light = look == 'paper' || (light && look.isEmpty);
     _veil = _wantsVeil();
     _wall = _wallKey();
-    _theme = buildTheme(light: light, paper: paper, veil: _veil); // active aussi la palette (setPalette)
+    _theme = buildTheme(light: light, paper: look == 'paper', gallery: look == 'gallery', veil: _veil); // active aussi la palette (setPalette)
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
@@ -152,8 +154,8 @@ class _IptvAppState extends State<IptvApp> {
   }
 
   void _onState() {
-    final l = IptvApp.wantsLight(widget.state), p = IptvApp.wantsPaper(widget.state);
-    if ((l || p) != _light || p != _paper || _wantsVeil() != _veil) {
+    final l = IptvApp.wantsLight(widget.state), p = IptvApp.ownLook(widget.state);
+    if ((p == 'paper' || (l && p.isEmpty)) != _light || p != _look || _wantsVeil() != _veil) {
       setState(() => _apply(l, p));
     } else if (_wallKey() != _wall) {
       setState(() => _wall = _wallKey()); // autre fond, ou image personnelle remplacée
@@ -170,7 +172,7 @@ class _IptvAppState extends State<IptvApp> {
           SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
         },
         child: MaterialApp(
-          key: ValueKey('$_light-$_paper'),
+          key: ValueKey('$_light-$_look'),
           title: kAppTitle,
           debugShowCheckedModeBanner: false,
           theme: _theme,
@@ -178,7 +180,14 @@ class _IptvAppState extends State<IptvApp> {
           scaffoldMessengerKey: messengerKey,
           scrollBehavior: const _AppScroll(),
           builder: (context, child) {
-            Widget ui = UiScale(child: FocusTraversalGroup(policy: _traversal, child: child ?? const SizedBox()));
+            Widget ui = UiScale(
+              child: RemoteKeys(
+                child: FocusKeeper(
+                  changes: widget.state,
+                  child: FocusTraversalGroup(policy: _traversal, child: child ?? const SizedBox()),
+                ),
+              ),
+            );
             if (_veil != null) {
               ui = Stack(fit: StackFit.expand, children: [
                 ColoredBox(color: kLight ? Colors.white : Colors.black),

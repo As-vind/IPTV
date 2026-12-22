@@ -1,10 +1,14 @@
 // Coque principale façon OCTO+ : menu latéral (tablette, TV) repliable en barre flottante, barre du bas (téléphone).
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/store.dart';
 import '../core/channels.dart' show kSettingByKey;
 import 'browse.dart';
 import 'downloads_view.dart';
+import 'focus_scroll.dart';
+import 'gallery.dart';
 import 'layout.dart';
 import 'octo.dart';
 import 'pages.dart';
@@ -136,6 +140,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
         entry('switch', Icons.switch_account_outlined, 'Changer / gérer les profils'),
         const PopupMenuDivider(),
         entry('style', Icons.dashboard_customize_outlined, "Changer d'interface"),
+        if (s.sources.isNotEmpty) entry('refresh', Icons.refresh, 'Actualiser les listes'),
         entry('add', Icons.playlist_add, 'Ajouter une source'),
         entry('settings', Icons.settings_outlined, 'Paramètres'),
       ],
@@ -146,6 +151,9 @@ class _ShellState extends State<Shell> implements RootNavigator {
         s.logoutProfile();
       case 'style':
         await _pickStyle(s);
+      case 'refresh':
+        toast(context, 'Actualisation en arrière-plan : vous pouvez continuer.');
+        unawaited(s.refreshAll());
       case 'add':
         await showSourceDialog(context);
       case 'settings':
@@ -162,7 +170,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
     }
   }
 
-  /// Les quatre interfaces, sans passer par les Paramètres.
+  /// Les cinq interfaces, sans passer par les Paramètres.
   Future<void> _pickStyle(AppState s) async {
     final cur = uiStyleOf(s).name;
     final v = await showDialog<String>(
@@ -212,7 +220,11 @@ class _ShellState extends State<Shell> implements RootNavigator {
           TickerMode(
             enabled: key == _root,
             child: _visited.contains(key)
-                ? AppScope(state: s, active: key == _root, child: _page(key, collapsed))
+                // page cachée : ses cases ne prennent pas la sélection ; chaque page retrouve la sienne
+                ? ExcludeFocus(
+                    excluding: key != _root,
+                    child: FocusZone(child: AppScope(state: s, active: key == _root, child: _page(key, collapsed))),
+                  )
                 : const SizedBox.shrink(),
           ),
       ],
@@ -259,6 +271,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
           ),
           Expanded(
             child: Stack(children: [
+              if (style == UiStyle.gallery) Positioned.fill(child: GalleryWall(room: _root, child: const SizedBox())),
               Positioned.fill(child: stack),
               topIcons,
               if (s.loading)
@@ -271,6 +284,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
     } else if (phone) {
       body = Scaffold(
         body: Stack(children: [
+          if (style == UiStyle.gallery) Positioned.fill(child: GalleryWall(room: _root, child: const SizedBox())),
           stack,
           topIcons,
           if (s.loading)
@@ -323,15 +337,22 @@ class _ShellState extends State<Shell> implements RootNavigator {
       body = Scaffold(
         body: switch (style) {
           UiStyle.immersive => Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              ImmersiveRail(entries: entries, current: _root, onGo: go, profile: profile),
+              FocusZone(child: ImmersiveRail(entries: entries, current: _root, onGo: go, profile: profile)),
               Expanded(child: content),
             ]),
           UiStyle.magazine => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              MagazineHeader(entries: entries, current: _root, onGo: go, profile: profile),
+              FocusZone(child: MagazineHeader(entries: entries, current: _root, onGo: go, profile: profile)),
               Expanded(child: content),
             ]),
+          UiStyle.gallery => GalleryWall(
+              room: _root,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                FocusZone(child: GalleryNav(entries: entries, current: _root, onGo: go, profile: profile)),
+                Expanded(child: content),
+              ]),
+            ),
           _ => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              MosaicTopBar(entries: entries, current: _root, onGo: go, profile: profile),
+              FocusZone(child: MosaicTopBar(entries: entries, current: _root, onGo: go, profile: profile)),
               Expanded(child: content),
             ]),
         },
@@ -339,12 +360,12 @@ class _ShellState extends State<Shell> implements RootNavigator {
     } else {
       body = Scaffold(
         body: Row(children: [
-          if (!collapsed) _sidebar(s, side),
+          if (!collapsed) FocusZone(child: _sidebar(s, side)),
           Expanded(
             child: Stack(children: [
               Positioned.fill(child: stack),
               if (collapsed)
-                Positioned(top: 0, left: 0, right: 0, child: SafeArea(child: Center(child: _pillBar(s)))),
+                Positioned(top: 0, left: 0, right: 0, child: SafeArea(child: Center(child: FocusZone(child: _pillBar(s))))),
               if (collapsed)
                 const Positioned(left: 14, bottom: 10, child: IgnorePointer(child: Signature(size: 17))),
               if (s.loading && collapsed)
@@ -360,7 +381,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) go('home');
       },
-      child: RootNav(nav: this, child: UiK(k: k, phone: phone, child: body)),
+      child: RootNav(nav: this, child: UiK(k: k, phone: phone, inset: style == UiStyle.gallery ? galleryInset(size.width) : null, child: body)),
     );
   }
 

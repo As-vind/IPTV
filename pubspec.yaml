@@ -1,7 +1,7 @@
 name: iptv_player
 description: "IPTV Player — TV, films et séries IPTV (M3U / Xtream) pour Android, Android TV, iPad, Windows et Mac. Conçu par Asvind."
 publish_to: "none"
-version: 3.0.0+1
+version: 4.0.0+1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.13.0
+  clock: ^1.1.1
   http: ^1.2.0
   shared_preferences: ^2.3.0
   path_provider: ^2.1.4
@@ -21,6 +22,7 @@ dependencies:
   media_kit_libs_video: ^1.0.5
   window_manager: ^0.5.1
   desktop_drop: ^0.8.0
+  flutter_secure_storage: ^11.2.0
 
 dev_dependencies:
   flutter_test:
@@ -34,6 +36,18 @@ flutter:
     - assets/logo_light.png
     - assets/admin.html
     - assets/wallpapers/
+  # Jost (licence libre SIL OFL, assets/fonts/OFL-Jost.txt) : interface « Galerie »
+  fonts:
+    - family: Jost
+      fonts:
+        - asset: assets/fonts/Jost-300.ttf
+          weight: 300
+        - asset: assets/fonts/Jost-400.ttf
+          weight: 400
+        - asset: assets/fonts/Jost-500.ttf
+          weight: 500
+        - asset: assets/fonts/Jost-600.ttf
+          weight: 600
 
 flutter_launcher_icons:
   android: true

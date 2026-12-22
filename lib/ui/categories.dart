@@ -1,6 +1,7 @@
 // Page Catégories : tuiles Films / Séries / Chaînes TV.
 import 'package:material_ui/material_ui.dart';
 
+import 'focus_scroll.dart';
 import 'nav.dart';
 import 'scope.dart';
 import 'theme.dart';
@@ -39,7 +40,7 @@ class _CategoriesViewState extends State<CategoriesView> {
       Expanded(
         child: tiles.isEmpty
             ? Center(child: Text('Aucune catégorie.', style: TextStyle(color: kMuted)))
-            : GridView.builder(
+            : FocusFirst(child: GridView.builder(
                 padding: EdgeInsets.fromLTRB(pad, 4, pad, 70),
                 gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: size.width + 12,
@@ -49,7 +50,7 @@ class _CategoriesViewState extends State<CategoriesView> {
                 ),
                 itemCount: tiles.length,
                 itemBuilder: (c, i) => CatTileCard(tile: tiles[i], onTap: () => openCategory(c, tiles[i])),
-              ),
+              )),
       ),
     ]);
   }

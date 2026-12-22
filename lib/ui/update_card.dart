@@ -6,6 +6,7 @@ import '../core/store.dart';
 import '../core/updater.dart';
 import 'scope.dart';
 import 'theme.dart';
+import 'web_link.dart';
 import 'widgets.dart';
 
 /// Lance l'installation de la dernière version (ou ouvre sa page GitHub quand l'appareil ne peut pas l'installer seul).
@@ -13,7 +14,8 @@ Future<void> installUpdate(AppState s, void Function(String) say) async {
   final r = await s.updater.install();
   if (r == null) return;
   if (r == 'page') {
-    await launchUrl(Uri.parse(s.updater.latest?.page ?? kReleasesPage), mode: LaunchMode.externalApplication);
+    final page = s.updater.latest?.page ?? kReleasesPage;
+    if (!await launchUrl(Uri.parse(page), mode: LaunchMode.externalApplication)) say('Nouvelle version à télécharger sur $page');
     return;
   }
   say(r);
@@ -42,7 +44,7 @@ class UpdateCard extends StatelessWidget {
           lines.add(Text(u.error!, style: const TextStyle(color: kRed)));
         } else if (r != null) {
           lines.add(Text(
-              u.available ? 'Nouvelle version disponible : ${r.version}' : 'Vous avez la dernière version (${r.version}).',
+              u.available ? 'Nouvelle version disponible : ${r.version}${r.trial ? ' (essai)' : ''}' : 'Vous avez la dernière version (${r.version}).',
               style: TextStyle(color: u.available ? kAccent : kMuted, fontWeight: u.available ? FontWeight.w800 : FontWeight.w500)));
         } else if (!updatesSupported) {
           lines.add(Text('Version compilée sur cet appareil : vérifiez la page GitHub.', style: TextStyle(color: kMuted)));
@@ -74,10 +76,18 @@ class UpdateCard extends StatelessWidget {
                 label: Text('Installer la version ${r!.version}'),
               ),
             OutlinedButton.icon(
-              onPressed: () => launchUrl(Uri.parse(r?.page ?? kReleasesPage), mode: LaunchMode.externalApplication),
+              onPressed: () => openWeb(context, r?.page ?? kReleasesPage, 'Page des versions'),
               icon: const Icon(Icons.open_in_new),
               label: const Text('Page des versions (GitHub)'),
             ),
+            if (updatesSupported)
+              OptChip(
+                label: const Text("Proposer aussi les versions d'essai"),
+                selected: u.trials,
+                onSelected: (_) {
+                  if (!u.checking && u.progress == null) u.setTrials(!u.trials);
+                },
+              ),
           ]),
           if (r != null && u.available && r.notes.trim().isNotEmpty)
             Padding(

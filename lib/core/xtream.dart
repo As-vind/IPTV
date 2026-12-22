@@ -44,7 +44,7 @@ class XtreamClient {
 
   static String _s(dynamic v) => v == null ? '' : '$v';
 
-  Future<(List<Item>, String)> loadAll() async {
+  Future<(List<Item>, String)> loadAll({List<String> kinds = const ['live', 'movie', 'series']}) async {
     final info = await api();
     final ui = info is Map ? info['user_info'] : null;
     if (ui is! Map || '${ui['auth']}' != '1') {
@@ -68,6 +68,7 @@ class XtreamClient {
     ];
     for (final p in plan) {
       final kind = p[0];
+      if (!kinds.contains(kind)) continue;
       var cats = <String, String>{};
       try {
         for (final c in list(await api(p[1]))) {

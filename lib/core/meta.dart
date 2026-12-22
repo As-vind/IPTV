@@ -1,6 +1,7 @@
 // Fiches films / séries / acteurs : données Xtream enrichies par TMDB.
 import 'dart:async';
 
+import 'jellyfin.dart';
 import 'models.dart';
 import 'net.dart';
 import 'text.dart';
@@ -199,9 +200,29 @@ Map<String, dynamic> _baseMeta(Item item, String kind) {
   };
 }
 
+/// Fiche donnée par le serveur Jellyfin ; TMDB la complète ensuite, sans rien effacer. Renvoie l'identifiant TMDB.
+Future<int?> _jellyfinMeta(Map<String, dynamic> src, Item item, Map<String, dynamic> meta) async {
+  final id = (item.kind == 'series' ? item.seriesId : item.streamId).replaceFirst('jf:', '');
+  int? tmdb;
+  for (final x in item.ids.split(' ')) {
+    if (x.startsWith('tmdb:')) tmdb = int.tryParse(x.substring(5));
+  }
+  try {
+    final d = await JellyfinClient.of(src).details(id);
+    tmdb = d.remove('tmdb_id') as int? ?? tmdb;
+    d.forEach((k, v) {
+      if ('$v'.isNotEmpty && v != 0 && !(v is List && v.isEmpty)) meta[k] = v;
+    });
+  } catch (_) {
+    // serveur éteint : la fiche vient de TMDB
+  }
+  return tmdb;
+}
+
 Future<Map<String, dynamic>> movieMeta(Map<String, dynamic>? src, Item item, String tmdbKey, String lang) async {
   final meta = _baseMeta(item, 'movie');
   dynamic tmdbId;
+  if (src != null && src['type'] == 'jellyfin') tmdbId = await _jellyfinMeta(src, item, meta);
   if (src != null && src['type'] == 'xtream' && item.streamId.isNotEmpty) {
     try {
       final info = (await XtreamClient.of(src).vodInfo(item.streamId))['info'];
@@ -262,6 +283,7 @@ String _epCleanName(String? name, String show) {
 Future<Map<String, dynamic>> seriesMeta(Map<String, dynamic>? src, Item item, String tmdbKey, String lang) async {
   final meta = _baseMeta(item, 'series');
   dynamic tmdbId;
+  if (src != null && src['type'] == 'jellyfin') tmdbId = await _jellyfinMeta(src, item, meta);
   final seasons = <Map<String, dynamic>>[];
   if (item.seriesId.isNotEmpty && src != null && src['type'] == 'xtream') {
     final cl = XtreamClient.of(src);

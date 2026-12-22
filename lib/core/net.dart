@@ -50,9 +50,12 @@ Future<String> getText(String url, {Map<String, String>? headers, Duration timeo
   return decodeBody(r.bodyBytes);
 }
 
-Future<List<int>> getBytes(String url, {Map<String, String>? headers, Duration timeout = const Duration(seconds: 90)}) async {
+/// [notModified] : une réponse « inchangé » (304) est admise et donne un contenu vide.
+Future<List<int>> getBytes(String url,
+    {Map<String, String>? headers, Duration timeout = const Duration(seconds: 90), bool notModified = false}) async {
   final h = {'User-Agent': kUserAgent, 'Accept': '*/*', ...?headers};
   final r = await _client.get(Uri.parse(url), headers: h).timeout(timeout);
+  if (r.statusCode == 304 && notModified) return const [];
   if (r.statusCode >= 400) throw HttpStatusError(r.statusCode, url, r.headers['retry-after']);
   return r.bodyBytes;
 }
@@ -107,6 +110,19 @@ Future<dynamic> postJson(String url, Object body, {Map<String, String>? headers,
   final r = await _client.post(Uri.parse(url), headers: h, body: jsonEncode(body)).timeout(timeout);
   if (r.statusCode >= 400) throw HttpStatusError(r.statusCode, url, r.headers['retry-after']);
   return jsonDecode(decodeBody(r.bodyBytes));
+}
+
+/// Requête sans réponse utile (favori, position de lecture).
+Future<void> sendRequest(String method, String url,
+    {Map<String, String>? headers, Object? body, Duration timeout = const Duration(seconds: 10)}) async {
+  final rq = http.Request(method, Uri.parse(url))..headers.addAll({'User-Agent': kUserAgent, ...?headers});
+  if (body != null) {
+    rq.headers['Content-Type'] = 'application/json';
+    rq.body = jsonEncode(body);
+  }
+  final r = await _client.send(rq).timeout(timeout);
+  await r.stream.drain<void>().timeout(timeout);
+  if (r.statusCode >= 400) throw HttpStatusError(r.statusCode, url);
 }
 
 /// Lit une grande réponse JSON (tableau ou objet d'objets) au fil de l'eau : chaque objet de premier niveau est
@@ -188,10 +204,21 @@ class JsonObjectScanner {
   }
 }
 
-/// Télécharge vers un fichier, au fil de l'eau (aucune copie complète en mémoire).
-Future<void> downloadToFile(String url, String path, {Duration timeout = const Duration(seconds: 180)}) async {
-  final rq = http.Request('GET', Uri.parse(url))..headers.addAll({'User-Agent': kUserAgent, 'Accept': '*/*'});
+/// Télécharge vers un fichier, au fil de l'eau (aucune copie complète en mémoire). Renvoie les repères de version
+/// (ETag, date), ou null si le serveur répond que le fichier n'a pas changé depuis [etag] / [since].
+Future<(String, String)?> downloadToFile(String url, String path,
+    {Duration timeout = const Duration(seconds: 180), String etag = '', String since = ''}) async {
+  final rq = http.Request('GET', Uri.parse(url))
+    ..headers.addAll({
+      'User-Agent': kUserAgent, 'Accept': '*/*',
+      if (etag.isNotEmpty) 'If-None-Match': etag,
+      if (since.isNotEmpty) 'If-Modified-Since': since,
+    });
   final r = await _client.send(rq).timeout(const Duration(seconds: 60));
+  if (r.statusCode == 304) {
+    await r.stream.drain<void>();
+    return null;
+  }
   if (r.statusCode >= 400) throw HttpStatusError(r.statusCode, url, r.headers['retry-after']);
   final sink = File(path).openWrite();
   try {
@@ -199,4 +226,5 @@ Future<void> downloadToFile(String url, String path, {Duration timeout = const D
   } finally {
     await sink.close();
   }
+  return (r.headers['etag'] ?? '', r.headers['last-modified'] ?? '');
 }

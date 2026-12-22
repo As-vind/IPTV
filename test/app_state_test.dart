@@ -9,6 +9,8 @@ import 'package:iptv_player/core/models.dart';
 import 'package:iptv_player/core/store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cleanup.dart';
+
 const _m3u = '''#EXTM3U url-tvg="http://epg.example/guide.xml"
 #EXTINF:-1 tvg-id="tf1.fr" group-title="FR | GÉNÉRALISTES",FR: TF1 HD
 http://x/live/1.ts
@@ -38,7 +40,7 @@ void main() {
   tearDown(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
-    await dir.delete(recursive: true);
+    await wipe(dir);
   });
 
   Future<AppState> started() async {

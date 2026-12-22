@@ -1,5 +1,5 @@
-// Trois interfaces au choix en plus de la classique (Paramètres → Affichage → Interface) :
-// « Mosaïque », « Plein écran » et « Magazine ». Elles montrent les mêmes contenus (affiches, fiches,
+// Quatre interfaces au choix en plus de la classique (Paramètres → Affichage → Interface) :
+// « Mosaïque », « Plein écran », « Magazine » et « Galerie » (gallery.dart). Elles montrent les mêmes contenus (affiches, fiches,
 // acteurs, reprise) et s'adaptent au téléphone, à la tablette, à l'ordinateur et à la TV.
 import 'dart:async';
 
@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../core/store.dart';
 import '../core/text.dart';
 import 'focus_scroll.dart';
+import 'gallery.dart';
 import 'nav.dart';
 import 'octo.dart';
 import 'pages.dart';
@@ -18,7 +19,7 @@ import 'scope.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-enum UiStyle { classic, mosaic, immersive, magazine }
+enum UiStyle { classic, mosaic, immersive, magazine, gallery }
 
 UiStyle uiStyleOf(AppState s) {
   final v = '${s.pset['ui_style'] ?? 'classic'}';
@@ -38,33 +39,33 @@ TextStyle serif(double size, {Color? color, FontWeight weight = FontWeight.w800,
 
 // ---------------------------------------------------------------- données communes
 /// Titres d'une page : tout (accueil) ou un seul type (films / séries), les plus récents d'abord.
-List<Item> _pool(AppState s, String? kind, {int n = 160}) {
+List<Item> titlePool(AppState s, String? kind, {int n = 160}) {
   if (kind != null) return s.recent(kind, n);
   return [...s.recent('movie', n), ...s.recent('series', n ~/ 2)]..sort((a, b) => b.addedInt.compareTo(a.addedInt));
 }
 
 /// Titres mis en avant : ceux qui ont une affiche, sans doublon.
-List<Item> _featured(AppState s, String? kind, int n) =>
-    _pool(s, kind, n: 40).where((i) => i.logo.isNotEmpty).take(n).toList();
+List<Item> featuredOf(AppState s, String? kind, int n) =>
+    titlePool(s, kind, n: 40).where((i) => i.logo.isNotEmpty).take(n).toList();
 
-String _titleOf(Item it, Map<String, dynamic>? m) {
+String titleOf(Item it, Map<String, dynamic>? m) {
   final t = '${m?['title'] ?? ''}';
   if (t.isNotEmpty) return t;
   return it.title.isEmpty ? it.name : it.title;
 }
 
-String _posterOf(Item it, Map<String, dynamic>? m) {
+String posterOf(Item it, Map<String, dynamic>? m) {
   final p = '${m?['poster'] ?? ''}';
   return p.isNotEmpty ? hires(p, 'w500') : it.logo;
 }
 
-String _backdropOf(Map<String, dynamic>? m) {
+String backdropOf(Map<String, dynamic>? m) {
   final b = '${m?['backdrop'] ?? ''}';
   return b.isEmpty ? '' : hires(b, 'w1280');
 }
 
 /// « 2026 · Drame · 1 h 52 · ★ 7,8 »
-String _infoLine(Item it, Map<String, dynamic>? m) {
+String infoLine(Item it, Map<String, dynamic>? m) {
   final parts = <String>[];
   final y = '${m?['year'] ?? it.year}';
   if (y.isNotEmpty && y != 'null') parts.add(y);
@@ -77,7 +78,7 @@ String _infoLine(Item it, Map<String, dynamic>? m) {
   return parts.where((e) => e.isNotEmpty).join(' · ');
 }
 
-List<Map<String, dynamic>> _castOf(Map<String, dynamic>? m) =>
+List<Map<String, dynamic>> castOf(Map<String, dynamic>? m) =>
     ((m?['cast'] as List?) ?? const []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
 
 void _openCast(BuildContext c, Map<String, dynamic> p) => openPerson(c,
@@ -102,18 +103,18 @@ class _Meta extends StatelessWidget {
 }
 
 /// Case cliquable qui signale aussi le survol / le focus (télécommande) : sert à changer la fiche affichée.
-class _Hot extends StatefulWidget {
+class HotTile extends StatefulWidget {
   final Widget Function(bool on) builder;
   final VoidCallback onTap;
   final VoidCallback? onHot;
   final double radius;
   final bool grow;
-  const _Hot({required this.builder, required this.onTap, this.onHot, this.radius = 10, this.grow = true});
+  const HotTile({super.key, required this.builder, required this.onTap, this.onHot, this.radius = 10, this.grow = true});
   @override
-  State<_Hot> createState() => _HotState();
+  State<HotTile> createState() => _HotTileState();
 }
 
-class _HotState extends State<_Hot> {
+class _HotTileState extends State<HotTile> {
   bool _focus = false, _hover = false;
   void _set(bool f, bool h) {
     final was = _focus || _hover;
@@ -143,20 +144,20 @@ class _HotState extends State<_Hot> {
 }
 
 /// Visage d'acteur rond (ou rectangulaire pour « Magazine ») avec son nom.
-class _Face extends StatelessWidget {
+class CastFace extends StatelessWidget {
   final Map<String, dynamic> p;
   final double size;
   final bool rect;
   final Color? color;
   final bool showRole;
-  const _Face(this.p, {required this.size, this.rect = false, this.color, this.showRole = false});
+  const CastFace(this.p, {super.key, required this.size, this.rect = false, this.color, this.showRole = false});
   @override
   Widget build(BuildContext context) {
     final name = '${p['name']}';
     final role = '${p['role'] ?? ''}';
     return SizedBox(
       width: size,
-      child: _Hot(
+      child: HotTile(
         radius: rect ? 4 : size,
         onTap: () => _openCast(context, p),
         builder: (on) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: rect ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
@@ -165,7 +166,7 @@ class _Face extends StatelessWidget {
             decoration: BoxDecoration(
               shape: rect ? BoxShape.rectangle : BoxShape.circle,
               borderRadius: rect ? BorderRadius.circular(3) : null,
-              border: Border.all(color: on ? kAccent : (color ?? kInk).withValues(alpha: .25), width: on ? 3 : 1.5),
+              border: Border.all(color: on ? (kQuiet ? kFrame : kAccent) : (color ?? kInk).withValues(alpha: .25), width: on ? 3 : 1.5),
             ),
             child: NetImg('${p['photo'] ?? ''}', fallbackText: name, circle: !rect, radius: 3, cacheWidth: 240),
           ),
@@ -198,7 +199,7 @@ class _Poster extends StatelessWidget {
     final t = item.title.isEmpty ? item.name : item.title;
     return SizedBox(
       width: width,
-      child: _Hot(
+      child: HotTile(
         radius: radius,
         onTap: onTap,
         onHot: onHot,
@@ -212,7 +213,8 @@ class _Poster extends StatelessWidget {
                 border: Border.all(color: on || selected ? kAccent : Colors.transparent, width: 3),
               ),
               child: Stack(fit: StackFit.expand, children: [
-                NetImg(item.logo, fallbackText: t, radius: radius, cacheWidth: decodeWidth(context, width)),
+                NetImg(item.logo, fallbackText: t, radius: radius, cacheWidth: decodeWidth(context, width),
+                    alt: tmdbPoster(item, title: t, radius: radius, cacheWidth: decodeWidth(context, width))),
                 if (item.ratingStr.isNotEmpty)
                   Positioned(left: 6, top: 6, child: Pill('★ ${item.ratingStr}', color: Colors.black.withValues(alpha: .7))),
               ]),
@@ -239,11 +241,12 @@ class StyledPage extends StatelessWidget {
         UiStyle.mosaic => MosaicPage(kind: kind),
         UiStyle.immersive => ImmersivePage(kind: kind),
         UiStyle.magazine => MagazinePage(kind: kind),
+        UiStyle.gallery => GalleryPage(kind: kind),
         UiStyle.classic => const SizedBox.shrink(),
       };
 }
 
-String _pageTitle(String? kind) => kind == null ? 'Accueil' : (kind == 'movie' ? 'Films' : 'Séries');
+String pageTitleOf(String? kind) => kind == null ? 'Accueil' : (kind == 'movie' ? 'Films' : 'Séries');
 
 // ================================================================ 1. Mosaïque
 /// Grille d'affiches filtrable ; sur grand écran, la fiche du titre survolé est affichée à droite.
@@ -287,15 +290,15 @@ class _MosaicPageState extends State<MosaicPage> {
     if (_key == key) return;
     _key = key;
     final kind = widget.kind;
-    var l = kind == null ? _pool(s, null, n: 200) : (_sort == 2 ? s.topRated(kind) : s.newestFirst(kind));
-    if (_filter == 'movie' || _filter == 'series') {
-      l = l.where((i) => i.kind == _filter).toList();
+    var l = kind == null ? titlePool(s, null, n: 200) : (_sort == 2 ? s.topRated(kind) : s.newestFirst(kind));
+    if (kind == null) {
+      if (_filter.isNotEmpty) l = l.where((i) => i.kind == _filter).toList();
     } else if (_filter.isNotEmpty) {
-      l = l.where((i) => i.group == _filter).toList();
+      final only = {for (final i in s.inGroup(kind, _filter)) i.url};
+      l = l.where((i) => only.contains(i.url)).toList();
     }
     if (_sort == 1) {
-      final t = [for (final i in l) (norm(i.title.isEmpty ? i.name : i.title), i)]..sort((a, b) => a.$1.compareTo(b.$1));
-      l = [for (final e in t) e.$2];
+      l = sortedByTitle(l);
     } else if (_sort == 2 && kind == null) {
       l = List.of(l)..sort((a, b) => (double.tryParse(b.ratingStr) ?? 0).compareTo(double.tryParse(a.ratingStr) ?? 0));
     }
@@ -338,7 +341,7 @@ class _MosaicPageState extends State<MosaicPage> {
               padding: EdgeInsets.fromLTRB(pad, phone ? 54 : 22, pad, 6),
               child: Row(children: [
                 Expanded(
-                  child: Text(_pageTitle(kind), maxLines: 1, overflow: TextOverflow.ellipsis,
+                  child: Text(pageTitleOf(kind), maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: phone ? 26 : 30, fontWeight: FontWeight.w900, color: kInk)),
                 ),
                 Text('${items.length} titres', style: TextStyle(color: kMuted, fontSize: 13)),
@@ -411,8 +414,8 @@ class _MosaicPageState extends State<MosaicPage> {
       );
       if (!panel || items.isEmpty) return grid;
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Expanded(child: grid),
-        Container(
+        Expanded(child: FocusZone(child: grid)),
+        FocusZone(aside: true, child: Container(
           width: w > 1500 ? 400 : 350,
           decoration: BoxDecoration(color: kPanel, border: Border(left: BorderSide(color: kBorder))),
           child: ValueListenableBuilder(
@@ -422,7 +425,7 @@ class _MosaicPageState extends State<MosaicPage> {
               return _MosaicPanel(key: ValueKey(it.url), item: it);
             },
           ),
-        ),
+        )),
       ]);
     });
   }
@@ -437,22 +440,22 @@ class _MosaicPanel extends StatelessWidget {
     return _Meta(
       item: item,
       builder: (m) {
-        final bd = _backdropOf(m);
+        final bd = backdropOf(m);
         final ov = '${m?['overview'] ?? ''}';
-        final cast = _castOf(m).take(8).toList();
+        final cast = castOf(m).take(8).toList();
         return ListView(padding: const EdgeInsets.fromLTRB(20, 22, 20, 90), children: [
           AspectRatio(
             aspectRatio: 16 / 9,
             child: bd.isNotEmpty
                 ? NetImg(bd, radius: 12, cacheWidth: 700)
                 : Row(children: [
-                    AspectRatio(aspectRatio: 2 / 3, child: NetImg(_posterOf(item, m), radius: 10, fallbackText: item.title, cacheWidth: 300)),
+                    AspectRatio(aspectRatio: 2 / 3, child: NetImg(posterOf(item, m), radius: 10, fallbackText: item.title, cacheWidth: 300)),
                   ]),
           ),
           const SizedBox(height: 14),
-          Text(_titleOf(item, m), style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk, height: 1.15)),
+          Text(titleOf(item, m), style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk, height: 1.15)),
           const SizedBox(height: 6),
-          Text(_infoLine(item, m), style: TextStyle(fontSize: 13, color: kMuted)),
+          Text(infoLine(item, m), style: TextStyle(fontSize: 13, color: kMuted)),
           if (ov.isNotEmpty) ...[
             const SizedBox(height: 10),
             Text(ov, maxLines: 6, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, height: 1.5, color: kSoft)),
@@ -478,7 +481,7 @@ class _MosaicPanel extends StatelessWidget {
             const SizedBox(height: 18),
             Text('Distribution', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: kInk)),
             const SizedBox(height: 10),
-            Wrap(spacing: 12, runSpacing: 12, children: [for (final p in cast) _Face(p, size: 68, showRole: true)]),
+            Wrap(spacing: 12, runSpacing: 12, children: [for (final p in cast) CastFace(p, size: 68, showRole: true)]),
           ],
         ]);
       },
@@ -502,9 +505,9 @@ class _ImmersivePageState extends State<ImmersivePage> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    if (_built != s.libVersion) {
-      _built = s.libVersion;
-      _feat = _featured(s, widget.kind, 14);
+    if (_built != s.showVersion) {
+      _built = s.showVersion;
+      _feat = featuredOf(s, widget.kind, 14);
     }
     final kind = widget.kind;
     final groups = kind == null ? const <CatTile>[] : s.categories(kind, limit: 3);
@@ -520,10 +523,11 @@ class _ImmersivePageState extends State<ImmersivePage> {
         children: [
           if (_feat.isNotEmpty)
             FocusSection(
+              id: 'scene',
               child: SizedBox(height: h.toDouble(), child: _ImmersiveStage(items: _feat, kind: kind, w: w, h: h.toDouble(), portrait: portrait)),
             )
           else
-            PageTitle(_pageTitle(kind)),
+            PageTitle(pageTitleOf(kind)),
           OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s, kind: kind)),
           if (kind != 'series') genresRow(context, s, 'movie'),
           if (kind != 'movie') genresRow(context, s, 'series'),
@@ -600,7 +604,7 @@ class _ImmersiveStageState extends State<_ImmersiveStage> {
   Future<void> _preload(int i) async {
     if (i < 0 || i >= widget.items.length) return;
     final m = await AppScope.read(context).meta(widget.items[i]);
-    final bd = _backdropOf(m);
+    final bd = backdropOf(m);
     if (!mounted || bd.isEmpty || (i - _i).abs() > 1) return;
     await precacheImage(netImage(bd, _bgWidth), context, onError: (_, __) {});
   }
@@ -616,12 +620,12 @@ class _ImmersiveStageState extends State<_ImmersiveStage> {
     final stage = _Meta(
       item: it,
       builder: (m) {
-        final bd = _backdropOf(m);
-        final poster = _posterOf(it, m);
-        final cast = _castOf(m).take(portrait ? 5 : 7).toList();
+        final bd = backdropOf(m);
+        final poster = posterOf(it, m);
+        final cast = castOf(m).take(portrait ? 5 : 7).toList();
         final ov = '${m?['overview'] ?? ''}';
         final logo = '${m?['title_logo'] ?? ''}';
-        final title = _titleOf(it, m);
+        final title = titleOf(it, m);
         final ink = Colors.white;
         final bg = AnimatedSwitcher(
           duration: const Duration(milliseconds: 450),
@@ -634,7 +638,7 @@ class _ImmersiveStageState extends State<_ImmersiveStage> {
           ),
         );
         final info = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Text('${it.kind == 'series' ? 'SÉRIE' : 'FILM'} · ${_pageTitle(widget.kind).toUpperCase()}',
+          Text('${it.kind == 'series' ? 'SÉRIE' : 'FILM'} · ${pageTitleOf(widget.kind).toUpperCase()}',
               style: const TextStyle(color: Color(0xFF5EE6D0), fontSize: 12.5, fontWeight: FontWeight.w800, letterSpacing: 1.6)),
           SizedBox(height: small ? 4 : 10),
           if (logo.isNotEmpty)
@@ -647,7 +651,7 @@ class _ImmersiveStageState extends State<_ImmersiveStage> {
             Text(title, maxLines: small ? 1 : 2, overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: portrait ? 36 : (small ? 34 : 58), fontWeight: FontWeight.w900, color: ink, height: 1.02, letterSpacing: -.5)),
           SizedBox(height: small ? 6 : 12),
-          Text(_infoLine(it, m), style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 14, fontWeight: FontWeight.w600)),
+          Text(infoLine(it, m), style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 14, fontWeight: FontWeight.w600)),
           if (ov.isNotEmpty) ...[
             SizedBox(height: small ? 4 : 10),
             Text(ov, maxLines: small ? 2 : (portrait ? 3 : 4), overflow: TextOverflow.ellipsis,
@@ -683,7 +687,7 @@ class _ImmersiveStageState extends State<_ImmersiveStage> {
             SizedBox(height: small ? 8 : 16),
             Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
               const Text('Avec', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
-              for (final p in cast) _Face(p, size: portrait || small ? 48 : 56, color: Colors.white),
+              for (final p in cast) CastFace(p, size: portrait || small ? 48 : 56, color: Colors.white),
             ]),
           ],
         ]);
@@ -767,9 +771,9 @@ class _MagazinePageState extends State<MagazinePage> {
   int _i = 0;
 
   void _prepare(AppState s) {
-    if (_built == s.libVersion) return;
-    _built = s.libVersion;
-    _feat = _featured(s, widget.kind, 8);
+    if (_built == s.showVersion) return;
+    _built = s.showVersion;
+    _feat = featuredOf(s, widget.kind, 8);
     final pool = [
       for (final k in widget.kind == null ? const ['movie', 'series'] : [widget.kind!])
         ...s.topRated(k).where((i) => i.logo.isNotEmpty).take(5),
@@ -784,24 +788,28 @@ class _MagazinePageState extends State<MagazinePage> {
     _prepare(s);
     final kind = widget.kind;
     final groups = kind == null ? const <CatTile>[] : s.categories(kind, limit: 3);
-    final tonight = _pool(s, kind, n: 40).skip(_feat.length).take(30).toList();
+    final tonight = titlePool(s, kind, n: 40).skip(_feat.length).take(30).toList();
     return LayoutBuilder(builder: (context, c) {
       final w = c.maxWidth;
       final phone = UiK.of(context).phone || w < 600;
       final pad = phone ? 16.0 : (w * .03).clamp(24.0, 56.0);
       final it = _feat.isEmpty ? null : _feat[_i % _feat.length];
       final wide = w >= 1100;
-      return ListView(
+      // les rangées vont d'un bord à l'autre et portent elles-mêmes la marge : la première affiche a la place
+      // de grandir quand elle est choisie, et toutes les rubriques commencent au même endroit
+      Widget inset(Widget child) => Padding(padding: EdgeInsets.symmetric(horizontal: pad), child: child);
+      final u = UiK.of(context);
+      return UiK(k: u.k, phone: u.phone, inset: pad, child: ListView(
         key: PageStorageKey('mag-${kind ?? 'home'}-${s.currentSource?['id']}'),
-        padding: EdgeInsets.fromLTRB(pad, phone ? 56 : 22, pad, 90),
+        padding: EdgeInsets.only(top: phone ? 56 : 22, bottom: 90),
         children: [
-          Text(_pageTitle(kind).toUpperCase(),
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 2, color: kAccent)),
+          inset(Text(pageTitleOf(kind).toUpperCase(),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 2, color: kAccent))),
           const SizedBox(height: 4),
-          Container(height: 2, color: kInk),
+          inset(Container(height: 2, color: kInk)),
           const SizedBox(height: 18),
           if (it != null)
-            FocusSection(child: wide
+            FocusSection(id: 'une', child: inset(wide
                 ? IntrinsicHeight(
                     child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Expanded(flex: 165, child: _feature(context, s, it, w * .6, phone)),
@@ -815,23 +823,23 @@ class _MagazinePageState extends State<MagazinePage> {
                     _feature(context, s, it, w, phone),
                     const SizedBox(height: 22),
                     _topList(context),
-                  ])),
-          if (it != null) _castOfFeature(it, phone),
+                  ]))),
+          if (it != null) _castOfFeature(it, phone, pad),
           Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: EdgeInsets.fromLTRB(pad, 8, pad, 0),
             child: Divider(color: kBorder, height: 1),
           ),
-          _magRow(context, 'À voir ce soir', tonight, phone),
+          _magRow(context, 'À voir ce soir', tonight, phone, pad),
           if (kind != 'series') genresRow(context, s, 'movie'),
           if (kind != 'movie') genresRow(context, s, 'series'),
           OctoRow(title: 'Reprendre', style: CardStyle.resume, items: resumeCards(context, s, kind: kind)),
           ...localRows(context, s, only: kind),
           for (final g in groups)
-            _magRow(context, g.name, s.inGroup(kind!, g.group).take(30).toList(), phone,
+            _magRow(context, g.name, s.inGroup(kind!, g.group).take(30).toList(), phone, pad,
                 onMore: () => openCategory(context, g)),
           actorsRow(s),
         ],
-      );
+      ));
     });
   }
 
@@ -841,20 +849,20 @@ class _MagazinePageState extends State<MagazinePage> {
       item: it,
       builder: (m) {
         final ov = '${m?['overview'] ?? ''}';
-        final cast = _castOf(m).take(3).map((p) => '${p['name']}').join(', ');
+        final cast = castOf(m).take(3).map((p) => '${p['name']}').join(', ');
         final g = (m?['genres'] as List?) ?? const [];
         final text = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text('À LA UNE · ${(g.isNotEmpty ? '${g.first}' : prettyGroup(it.group)).toUpperCase()}',
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.6, color: kAccent)),
           const SizedBox(height: 8),
-          Text(_titleOf(it, m), maxLines: 3, overflow: TextOverflow.ellipsis, style: serif(phone ? 32 : 46, height: 1.05)),
+          Text(titleOf(it, m), maxLines: 3, overflow: TextOverflow.ellipsis, style: serif(phone ? 32 : 46, height: 1.05)),
           if (ov.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(ov, maxLines: phone ? 4 : 5, overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 15, height: 1.6, color: kSoft)),
           ],
           const SizedBox(height: 10),
-          Text([_infoLine(it, m), if (cast.isNotEmpty) 'Avec $cast'].join(' · '),
+          Text([infoLine(it, m), if (cast.isNotEmpty) 'Avec $cast'].join(' · '),
               style: TextStyle(fontSize: 13, color: kMuted)),
           const SizedBox(height: 14),
           Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -880,7 +888,7 @@ class _MagazinePageState extends State<MagazinePage> {
               ]),
           ]),
         ]);
-        final poster = AspectRatio(aspectRatio: 2 / 3, child: NetImg(_posterOf(it, m), radius: 3, fallbackText: it.title, cacheWidth: 500));
+        final poster = AspectRatio(aspectRatio: 2 / 3, child: NetImg(posterOf(it, m), radius: 3, fallbackText: it.title, cacheWidth: 500));
         if (phone) {
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Center(child: SizedBox(width: (w * .62).clamp(150.0, 260.0), child: poster)),
@@ -926,56 +934,62 @@ class _MagazinePageState extends State<MagazinePage> {
     ]);
   }
 
-  Widget _castOfFeature(Item it, bool phone) => _Meta(
+  Widget _castOfFeature(Item it, bool phone, double pad) => _Meta(
         key: ValueKey('cast-${it.url}'),
         item: it,
         builder: (m) {
-          final cast = _castOf(m).take(12).toList();
+          final cast = castOf(m).take(12).toList();
           if (cast.isEmpty) return const SizedBox(height: 18);
           final size = phone ? 76.0 : 92.0;
-          return Padding(
+          return FocusSection(id: 'casting', child: Padding(
             padding: const EdgeInsets.only(top: 22, bottom: 14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Le casting', style: serif(22)),
+              Padding(padding: EdgeInsets.symmetric(horizontal: pad), child: Text('Le casting', style: serif(22))),
               const SizedBox(height: 10),
               SizedBox(
                 height: size * 1.25 + 52,
                 child: ListView.separated(
                   key: PageStorageKey('cast-${it.url}'),
                   scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.symmetric(horizontal: pad),
+                  clipBehavior: Clip.none,
                   itemCount: cast.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 14),
-                  itemBuilder: (_, i) => _Face(cast[i], size: size, rect: true, showRole: true),
+                  itemBuilder: (_, i) => CastFace(cast[i], size: size, rect: true, showRole: true),
                 ),
               ),
             ]),
-          );
+          ));
         },
       );
 
-  Widget _magRow(BuildContext context, String title, List<Item> items, bool phone, {VoidCallback? onMore}) {
+  Widget _magRow(BuildContext context, String title, List<Item> items, bool phone, double pad, {VoidCallback? onMore}) {
     if (items.isEmpty) return const SizedBox.shrink();
     final pw = phone ? 104.0 : 138.0;
-    return FocusSection(child: Padding(
+    return FocusSection(id: 'mag-$title', child: Padding(
       padding: const EdgeInsets.only(top: 22),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        InkWell(
+        Padding(padding: EdgeInsets.symmetric(horizontal: pad), child: InkWell(
           onTap: onMore,
           canRequestFocus: false,
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Flexible(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: serif(22))),
             if (onMore != null) Icon(Icons.chevron_right, color: kAccent),
           ]),
-        ),
+        )),
         const SizedBox(height: 10),
         SizedBox(
           height: pw * 1.5 + 34,
           child: ListView.separated(
             key: PageStorageKey('mag-$title'),
             scrollDirection: Axis.horizontal,
-            itemCount: items.length,
+            padding: EdgeInsets.symmetric(horizontal: pad),
+            clipBehavior: Clip.none, // le cadre de la case choisie dépasse un peu en haut
+            itemCount: items.length + (onMore == null ? 0 : 1),
             separatorBuilder: (_, __) => const SizedBox(width: 14),
-            itemBuilder: (c, i) => _Poster(item: items[i], width: pw, radius: 3, onTap: () => openItem(c, items[i])),
+            itemBuilder: (c, i) => i < items.length
+                ? _Poster(item: items[i], width: pw, radius: 3, onTap: () => openItem(c, items[i]))
+                : MoreCard(size: Size(pw, pw * 1.5), radius: 3, onTap: onMore!),
           ),
         ),
       ]),
@@ -1078,18 +1092,7 @@ class ImmersiveRail extends StatelessWidget {
               ]),
             ),
           ),
-          // dernier bouton : la flèche bas ne quitte pas le menu (elle partait dans les affiches sans prévenir)
-          Focus(
-            canRequestFocus: false,
-            skipTraversal: true,
-            onKeyEvent: (n, e) {
-              if (e is KeyUpEvent || e.logicalKey != LogicalKeyboardKey.arrowDown) return KeyEventResult.ignored;
-              final f = FocusManager.instance.primaryFocus;
-              final last = n.traversalDescendants.fold<FocusNode?>(null, (a, b) => a == null || b.rect.top > a.rect.top ? b : a);
-              return identical(f, last) ? KeyEventResult.handled : KeyEventResult.ignored;
-            },
-            child: profile,
-          ),
+          profile,
           const SizedBox(height: 12),
         ]),
       ),
