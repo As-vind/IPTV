@@ -274,10 +274,7 @@ class AdminServer {
 
   Map<String, dynamic> _state() {
     final cur = s.currentSource?['id'];
-    final c = <String, int>{};
-    for (final i in s.items) {
-      c[i.kind] = (c[i.kind] ?? 0) + 1;
-    }
+    final c = {for (final e in s.byKind.entries) e.key: e.value.length};
     return {
       'app': kAppTitle,
       'version': kAppVersion,
@@ -293,7 +290,7 @@ class AdminServer {
       ],
       'counts': {
         'live': c['live'] ?? 0,
-        'live_raw': s.rawItems.where((i) => i.kind == 'live').length,
+        'live_raw': s.rawCats('live').fold<int>(0, (n, c) => n + c.$2),
         'movie': c['movie'] ?? 0,
         'series': c['series'] ?? 0,
       },
@@ -315,10 +312,7 @@ class AdminServer {
   }
 
   List<Map<String, dynamic>> _categories(String kind) {
-    final counts = <String, int>{};
-    for (final i in s.rawItems) {
-      if (i.kind == kind) counts[i.group] = (counts[i.group] ?? 0) + 1;
-    }
+    final counts = {for (final c in s.rawCats(kind)) c.$1: c.$2};
     final hidden = ((s.cfg['hidden_groups'] as List?) ?? const []).map((e) => '$e').toSet();
     final order = {for (final (i, g) in ((s.cfg['group_order'] as List?) ?? const []).indexed) '$g': i};
     final rows = [

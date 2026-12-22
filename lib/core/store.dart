@@ -1,9 +1,9 @@
 // État global de l'application : sources, profils, bibliothèque, favoris, reprise, fiches.
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
@@ -13,19 +13,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'admin.dart';
 import 'channels.dart';
 import 'countries.dart';
-import 'system.dart';
 import 'downloads.dart';
 import 'imgcache.dart';
-import 'jellyfin.dart';
-import 'm3u.dart';
+import 'library.dart';
 import 'meta.dart';
 import 'models.dart';
 import 'net.dart';
 import 'playlist_import.dart';
+import 'sync.dart';
+import 'system.dart';
 import 'text.dart';
 import 'updater.dart';
 import 'wallpaper.dart';
 import 'xtream.dart';
+
+export 'library.dart' show Prepared, libFingerprint, prepareLibrary, recentOf, sortedByTitle;
+export 'sync.dart' show RefreshOut, refreshWorker;
 
 const String kAppTitle = 'IPTV Player';
 const String kAppVersion = '3.0';
@@ -49,228 +52,6 @@ const String kAppAuthor = 'Asvind';
 const List<int> kAvatarColors = [0xFFE8252C, 0xFF1A5FD8, 0xFFF6A600, 0xFF0E9A48, 0xFF8B3FD9, 0xFFE0457B, 0xFF11A3B5, 0xFF5B6478];
 const List<String> kAvatarEmojis = ['', '🦤', '🦁', '🐯', '🦊', '🐼', '🐸', '🐙', '🦄', '🐬', '🚀', '⚽', '🎮', '🎬', '🎧', '⭐'];
 
-// ---------------------------------------------------------------- isolats
-/// Lecture du cache d'une source entièrement hors de l'écran principal (lecture + décodage en une fois).
-(List<Item>, String) _loadCache(String path) {
-  final raf = File(path).openSync();
-  try {
-    final first = raf.readSync(16);
-    raf.setPositionSync(0);
-    // ancien format (un seul bloc JSON) : encore lu tel quel, puis réécrit au nouveau format à la prochaine actualisation
-    if (!String.fromCharCodes(first).startsWith('{"v":2')) {
-      final d = jsonDecode(decodeBody(raf.readSync(raf.lengthSync())));
-      final list = (d is Map ? d['items'] : d) as List? ?? const [];
-      final its = list.whereType<Map>().map((e) => Item.fromJson(Map<String, dynamic>.from(e))).toList();
-      return (its, d is Map ? '${d['info'] ?? ''}' : '');
-    }
-    // nouveau format : une ligne d'en-tête puis une fiche par ligne, lue par petits morceaux (peu de mémoire)
-    final its = <Item>[];
-    var info = '';
-    var head = true;
-    final pend = BytesBuilder(copy: false);
-    void line(List<int> b) {
-      if (b.isEmpty) return;
-      final m = jsonDecode(utf8.decode(b, allowMalformed: true));
-      if (m is! Map) return;
-      if (head) {
-        head = false;
-        info = '${m['info'] ?? ''}';
-      } else {
-        its.add(Item.fromJson(Map<String, dynamic>.from(m)));
-      }
-    }
-
-    while (true) {
-      final chunk = raf.readSync(1 << 20);
-      if (chunk.isEmpty) break;
-      var st = 0;
-      for (var i = 0; i < chunk.length; i++) {
-        if (chunk[i] == 0x0A) {
-          if (pend.isNotEmpty) {
-            pend.add(Uint8List.sublistView(chunk, st, i));
-            line(pend.takeBytes());
-          } else {
-            line(Uint8List.sublistView(chunk, st, i));
-          }
-          st = i + 1;
-        }
-      }
-      if (st < chunk.length) pend.add(Uint8List.fromList(Uint8List.sublistView(chunk, st)));
-    }
-    if (pend.isNotEmpty) line(pend.takeBytes());
-    return (its, info);
-  } finally {
-    raf.closeSync();
-  }
-}
-
-/// Enregistre la liste d'une source : écrite fiche par fiche dans un fichier temporaire puis renommée
-/// (jamais de gros bloc en mémoire, et jamais de cache à moitié écrit si l'appareil s'éteint).
-void _saveCache(String path, String info, List<Item> its) {
-  final tmp = File('$path.tmp');
-  final raf = tmp.openSync(mode: FileMode.write);
-  try {
-    raf.writeStringSync('${jsonEncode({'v': 2, 'info': info})}\n');
-    final sb = StringBuffer();
-    for (var i = 0; i < its.length; i++) {
-      sb.writeln(jsonEncode(its[i].toJson()));
-      if (sb.length > 256 * 1024) {
-        raf.writeFromSync(utf8.encode(sb.toString()));
-        sb.clear();
-      }
-    }
-    if (sb.isNotEmpty) raf.writeFromSync(utf8.encode(sb.toString()));
-  } finally {
-    raf.closeSync();
-  }
-  tmp.renameSync(path);
-}
-
-/// Lecture du cache + préparation dans le même isolat (rien n'est recopié entre les deux étapes).
-(List<Item>, String, Prepared) _loadPrepared((String, bool, Set<String>, bool) a) {
-  final (its, info) = _loadCache(a.$1);
-  return (its, info, prepareLibrary((its, a.$2, a.$3, a.$4)));
-}
-
-/// Liste prête à afficher : éléments filtrés / regroupés, titres nettoyés et index.
-class Prepared {
-  final List<Item> items;
-  final Map<String, List<Item>> byKind;
-  final Map<String, Item> byUrl;
-  final Map<String, Map<String, List<Item>>> titles;
-  final String fp; // empreinte de la liste brute (savoir si une actualisation n'apporte rien de neuf)
-  final Map<String, List<Item>> recent; // « derniers ajouts » par type, triés hors de l'écran principal
-  Prepared(this.items, this.byKind, this.byUrl, this.titles, this.fp, [this.recent = const {}]);
-}
-
-/// Les 200 derniers ajouts d'une liste (plus récent d'abord).
-List<Item> recentOf(List<Item> lst, int want) {
-  if (!lst.take(200).any((i) => i.added.isNotEmpty)) return lst.reversed.take(want).toList();
-  final keyed = [for (final i in lst) (i.addedInt, i)]..sort((a, b) => b.$1.compareTo(a.$1));
-  return [for (final e in keyed.take(want)) e.$2];
-}
-
-/// Empreinte rapide (liens + noms) : deux listes identiques donnent la même.
-String libFingerprint(List<Item> its) {
-  var h = 0x811c9dc5;
-  for (final it in its) {
-    for (final c in it.url.codeUnits) {
-      h = ((h ^ c) * 0x01000193) & 0xFFFFFFFF;
-    }
-    for (final c in it.name.codeUnits) {
-      h = ((h ^ c) * 0x01000193) & 0xFFFFFFFF;
-    }
-    h = ((h ^ 0x7c) * 0x01000193) & 0xFFFFFFFF;
-  }
-  return '${its.length}:${h.toRadixString(16)}';
-}
-
-/// Résultat d'une actualisation complète faite hors de l'écran principal.
-class RefreshOut {
-  final Prepared? prep; // null = rien de neuf
-  final List<Item> raw;
-  final String info, head, fp;
-  final Map<String, String> failed;
-  final Map<String, dynamic> patch; // valeurs à reporter dans la source (jeton Jellyfin…)
-  final int count;
-  RefreshOut(this.prep, this.raw, this.info, this.head, this.fp, this.failed, this.patch, this.count);
-}
-
-/// Télécharge, analyse, enregistre et prépare une source — tout dans un isolat : l'écran reste fluide.
-Future<RefreshOut> refreshWorker(Map<String, dynamic> a) async {
-  inWorker = true;
-  final src = Map<String, dynamic>.from(a['src'] as Map);
-  final cachePath = '${a['cache']}';
-  List<Item> its;
-  var info = '';
-  var head = '';
-  var failed = <String, String>{};
-  final patch = <String, dynamic>{};
-  final type = '${src['type']}';
-  if (type == 'xtream') {
-    final cl = XtreamClient.of(src);
-    (its, info) = await cl.loadAll();
-    failed = Map<String, String>.from(cl.failed);
-    if (failed.isNotEmpty) {
-      // rubrique non reçue : on garde celle de la dernière liste enregistrée au lieu de la vider
-      try {
-        if (File(cachePath).existsSync()) {
-          final (old, _) = _loadCache(cachePath);
-          its = [...its, ...old.where((i) => failed.containsKey(i.kind))];
-        }
-      } catch (_) {}
-    }
-  } else if (type == 'jellyfin') {
-    final cl = JellyfinClient.of(src);
-    (its, info) = await cl.loadAll();
-    patch['token'] = cl.token;
-    patch['uid'] = cl.uid;
-    patch['device'] = cl.deviceId;
-  } else {
-    final loc = '${src['url']}'.trim();
-    if (httpSchemeRe.hasMatch(loc)) {
-      // téléchargée directement dans un fichier (pas de double copie en mémoire), puis analysée
-      final tmp = '$cachePath.m3u.tmp';
-      try {
-        await downloadToFile(loc, tmp);
-        (its, head) = _parseM3uFile(tmp);
-      } finally {
-        try {
-          File(tmp).deleteSync();
-        } catch (_) {}
-      }
-    } else {
-      final f = File(loc.replaceFirst('file://', ''));
-      if (!f.existsSync()) throw Exception('Fichier introuvable : ${f.path}');
-      (its, head) = _parseM3uFile(f.path);
-    }
-  }
-  final now = DateTime.now();
-  info = [info, 'Mise à jour : ${fmtDate(now.toIso8601String())} ${fmtHm(now)}'].where((e) => e.isNotEmpty).join('\n');
-  _saveCache(cachePath, info, its);
-  final fp = libFingerprint(its);
-  final same = fp == '${a['oldFp']}';
-  final prep = same ? null : prepareLibrary((its, a['kids'] == true, Set<String>.from(a['hidden'] as List), a['dedupe'] != false));
-  return RefreshOut(prep, same ? const [] : its, info, head, fp, failed, patch, its.length);
-}
-
-/// Fonction de premier niveau (exécutable dans un isolat).
-Prepared prepareLibrary((List<Item>, bool, Set<String>, bool) a) {
-  final (raw, kids, hidden, dedupe) = a;
-  var its = raw;
-  if (kids) its = raw.where((i) => !adultRe.hasMatch('${i.group} ${i.name}')).toList();
-  if (hidden.isNotEmpty) its = its.where((i) => !hidden.contains(i.group)).toList();
-  if (dedupe) its = groupVariants(its);
-  final byKind = <String, List<Item>>{'live': [], 'movie': [], 'series': []};
-  final byUrl = <String, Item>{};
-  final titles = <String, Map<String, List<Item>>>{'movie': {}, 'series': {}};
-  // quelques centaines de catégories pour des dizaines de milliers d'éléments : nom lisible calculé une fois
-  final pretty = <String, String>{};
-  String prettyOf(String g) => pretty[g] ??= prettyGroup(g);
-  for (final it in its) {
-    byUrl[it.url] = it;
-    if (it.kind == 'movie' || it.kind == 'series') {
-      final (t, y) = cleanTitle(it.name);
-      it.title = t;
-      it.year = y;
-      it.q = norm('${it.name} $t');
-      final rv = double.tryParse(it.rating);
-      it.ratingStr = (rv != null && rv > 0) ? (rv > 10 ? rv / 10 : rv).toStringAsFixed(1) : '';
-      final pg = prettyOf(it.group);
-      it.sub = it.year.isEmpty ? pg : (pg.isEmpty ? it.year : '${it.year} · $pg');
-      titles[it.kind]!.putIfAbsent(titleKey(t), () => []).add(it);
-    } else {
-      // regroupée : nom affiché déjà calculé par groupVariants (displayName)
-      it.title = it.grouped ? (it.title.isNotEmpty ? it.title : displayName(it.name)) : stripLeadTags(it.name);
-      it.q = norm('${it.name} ${it.title}');
-      it.sub = prettyOf(it.group);
-    }
-    byKind.putIfAbsent(it.kind, () => []).add(it);
-  }
-  return Prepared(its, byKind, byUrl, titles, libFingerprint(raw),
-      {for (final e in byKind.entries) e.key: recentOf(e.value, 200)});
-}
-
 class CatTile {
   final String kind;
   final String group;
@@ -293,18 +74,31 @@ class ContinueEntry {
       required this.logo, required this.progress, this.lib});
 }
 
+/// Deux dictionnaires lus comme un seul, sans recopier des dizaines de milliers d'entrées.
+class _Both extends UnmodifiableMapBase<String, Item> {
+  final Map<String, Item> a, b;
+  _Both(this.a, this.b);
+  @override
+  Item? operator [](Object? k) => a[k] ?? b[k];
+  @override
+  bool containsKey(Object? k) => a.containsKey(k) || b.containsKey(k);
+  @override
+  Iterable<String> get keys => a.keys.followedBy(b.keys);
+}
+
 class AppState extends ChangeNotifier {
   late SharedPreferences _prefs;
   late Directory _dir;
   Map<String, dynamic> cfg = {};
 
-  // bibliothèque
-  List<Item> _raw = [];
-  String _fp = ''; // empreinte de la liste affichée
-  List<Item> items = [];
+  // bibliothèque : la liste IPTV choisie et la médiathèque Jellyfin, réunies pour l'affichage
+  Prepared _iptv = Prepared.empty, _local = Prepared.empty;
   Map<String, List<Item>> byKind = {'live': [], 'movie': [], 'series': []};
   Map<String, Item> byUrl = {};
-  final Map<String, Map<String, List<Item>>> _titles = {'movie': {}, 'series': {}};
+  List<Item> get items => _local.items.isEmpty ? _iptv.items : _memo('items', () => [..._local.items, ..._iptv.items]);
+
+  /// Vrai tant que seule la « vitrine » (premières pages) est lue : la liste complète arrive.
+  bool get partial => _iptv.partial || _local.partial;
   final Map<String, Set<String>> _actorIndex = {};
   String sourceInfo = '';
   bool loading = false;
@@ -313,6 +107,11 @@ class AppState extends ChangeNotifier {
   bool ready = false;
   String? error;
   int libVersion = 0;
+
+  /// Change seulement quand le contenu change vraiment (pas quand la liste complète remplace la vitrine) :
+  /// les pages s'en servent pour ne pas remélanger ce qui est déjà à l'écran.
+  int showVersion = 0;
+  String _shown = '';
   final Set<String> _retried = {};
 
   Map<String, dynamic>? currentSource;
@@ -330,8 +129,9 @@ class AppState extends ChangeNotifier {
   final Map<String, Future<void>> _guideLoading = {};
   AdminServer? admin;
   Timer? _maintT;
-  /// Liste complète (avant catégories masquées et regroupement) : administration web.
-  List<Item> get rawItems => _raw;
+
+  /// Toutes les catégories du fournisseur, masquées comprises, avec leur nombre de titres (administration web).
+  List<Cat> rawCats(String kind) => _iptv.rawCats[kind] ?? const [];
   Map<String, dynamic>? profile;
   Set<String> favorites = {};
 
@@ -418,82 +218,115 @@ class AppState extends ChangeNotifier {
     final srcs = iptvSources;
     if (srcs.isNotEmpty) {
       final sid = srcs.any((s) => s['id'] == cfg['last_source']) ? cfg['last_source'] as String : srcs.first['id'] as String;
+      currentSource = srcs.firstWhere((x) => x['id'] == sid);
+      _openShowcase(); // premières pages prêtes avant la première image
       unawaited(setSource(sid));
     }
-    if (localSources.isNotEmpty) unawaited(loadLocal());
+    if (localSources.isNotEmpty) {
+      _openLocalShowcase();
+      unawaited(loadLocal());
+    }
+    _syncT = Timer(const Duration(seconds: 25), _startSync);
     if (migrated) save(now: true);
   }
 
-  // ------------------------------------------------------------ bibliothèque locale (Jellyfin), séparée de l'IPTV
-  List<Item> localItems = [];
-  Map<String, List<Item>> localByKind = {'movie': [], 'series': []};
+  // ------------------------------------------------------------ médiathèque Jellyfin
+  List<Item> get localItems => _local.items;
+  Map<String, List<Item>> get localByKind => _local.byKind;
   bool localLoading = false;
   List<Map<String, dynamic>> get iptvSources => sources.where((x) => x['type'] != 'jellyfin').toList();
   List<Map<String, dynamic>> get localSources => sources.where((x) => x['type'] == 'jellyfin').toList();
   bool isLocal(Item it) => it.streamId.startsWith('jf:') || it.seriesId.startsWith('jf:');
 
-  /// Les derniers ajouts locaux (plus récents d'abord).
-  List<Item> localRecent(String kind, int n) => recentOf(localByKind[kind] ?? const [], n);
+  /// Serveurs Jellyfin qui n'ont pas répondu au dernier essai : leurs titres restent visibles, mais l'autre
+  /// source est proposée d'abord quand elle a le même titre.
+  final Set<String> localDown = {};
 
-  /// Charge les serveurs Jellyfin (depuis l'enregistrement, ou depuis le serveur si [force] ou rien d'enregistré).
-  int _localTok = 0;
-  Future<void> loadLocal({String? only, bool force = false}) async {
+  /// Les derniers ajouts locaux (plus récents d'abord).
+  List<Item> localRecent(String kind, int n) =>
+      (_local.newest[kind] ?? _local.recent[kind] ?? const <Item>[]).take(n).toList();
+
+  LoadJob _localJob() {
     final srcs = localSources;
+    return LoadJob('${_dir.path}/cache/jellyfin',
+        LibOptions(kids: profile?['kids'] == true, order: [for (final x in srcs) '${x['id']}:${x['fp'] ?? ''}']),
+        secrets: [for (final x in srcs) ...secretsOf(x)], keep: _keep());
+  }
+
+  void _openLocalShowcase() {
+    final j = _localJob();
+    final p = readLibrary('${j.base}${j.opts.kids ? '-k' : ''}.top', key: j.opts.key, secrets: j.secrets);
+    if (p != null) _install(local: p);
+  }
+
+  int _localTok = 0;
+  Future<void> _openLocal() async {
     final tok = ++_localTok; // un chargement plus récent remplace celui-ci
+    final j = _localJob();
+    final parts = [for (final x in localSources) (_base('${x['id']}'), secretsOf(x))];
+    final p = parts.isEmpty ? null : await compute(openLocal, (parts, j));
+    if (tok == _localTok) _install(local: p ?? Prepared.empty);
+  }
+
+  /// Charge les serveurs Jellyfin : d'abord ce qui est enregistré, puis, si [force] ou rien d'enregistré, le serveur.
+  /// Chaque serveur est indépendant : celui qui ne répond pas garde ses titres enregistrés.
+  Future<void> loadLocal({String? only, bool force = false}) async {
     localLoading = true;
     notifyListeners();
-    final per = <String, List<Item>>{};
-    for (final src in srcs) {
-      final sid = '${src['id']}';
-      final path = _cachePath(sid);
-      final cached = File(path).existsSync();
-      final net = !cached || (force && (only == null || only == sid));
-      try {
-        if (!net) {
-          final (its, _) = await compute(_loadCache, path);
-          per[sid] = its;
-          continue;
-        }
-        final res = await compute(refreshWorker, <String, dynamic>{
-          'src': Map<String, dynamic>.from(src), 'cache': path, 'kids': false,
-          'hidden': const <String>[], 'dedupe': false, 'oldFp': '',
-        });
-        res.patch.forEach((k, v) => src[k] = v);
-        src['updated_ts'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-        save();
-        per[sid] = res.raw;
-        log('Jellyfin « ${src['name']} » : ${res.raw.length} films et séries');
-        final urls = [for (final i in res.raw) if (i.logo.isNotEmpty) i.logo];
-        unawaited(DiskImage.prefetch(urls, parallel: 6, max: 3000).then((n) {
-          if (n > 0) log('Jellyfin : $n jaquettes mises en cache');
-        }));
-      } catch (e) {
-        log('⚠ Jellyfin « ${src['name']} » injoignable : $e');
-        if (cached) {
-          try {
-            per[sid] = (await compute(_loadCache, path)).$1;
-          } catch (_) {}
-        }
+    try {
+      final todo = [
+        for (final src in localSources)
+          if (!_cached('${src['id']}') || (force && (only == null || only == src['id']))) src,
+      ];
+      if (_local.items.isEmpty || _local.partial || !force) {
+        await _openLocal();
+        notifyListeners();
       }
+      var changed = false;
+      await Future.wait([
+        for (final src in todo)
+          () async {
+            final sid = '${src['id']}';
+            try {
+              final res = await compute(refreshWorker, <String, dynamic>{
+                'src': Map<String, dynamic>.from(src), 'job': LoadJob(_base(sid), const LibOptions()),
+                'oldFp': _cached(sid) ? '${src['fp'] ?? ''}' : '',
+              });
+              final before = '${src['token'] ?? ''}', after = '${res.patch['token'] ?? ''}';
+              res.patch.forEach((k, v) => src[k] = v);
+              if (before.isNotEmpty && after.isNotEmpty && before != after) _replaceInConfig(before, after);
+              if (src['fp'] != res.fp || before != after) changed = true;
+              src['fp'] = res.fp;
+              src['updated_ts'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+              localDown.remove(sid);
+              save();
+              log('Jellyfin « ${src['name']} » : ${res.count} films et séries');
+            } catch (e) {
+              localDown.add(sid);
+              log('⚠ Jellyfin « ${src['name']} » injoignable : $e');
+            }
+          }(),
+      ]);
+      if (changed) await _openLocal();
+    } catch (e) {
+      log('⚠ Médiathèque Jellyfin illisible : $e');
+    } finally {
+      localLoading = false;
+      notifyListeners();
     }
-    // même préparation que la liste IPTV (titre propre, année, recherche) + filtre du profil enfant
-    final raw = [for (final l in per.values) ...l];
-    final prep = raw.isEmpty
-        ? null
-        : await compute(prepareLibrary, (raw, profile?['kids'] == true, <String>{}, false));
-    if (tok != _localTok) return;
-    final all = prep?.items ?? const <Item>[];
-    localItems = all;
-    localByKind = {
-      'movie': prep?.byKind['movie'] ?? [],
-      'series': prep?.byKind['series'] ?? [],
-    };
-    for (final it in all) {
-      byUrl[it.url] = it;
+  }
+
+  /// Remplace un identifiant périmé partout dans la configuration (favoris, reprises : leurs liens le contiennent).
+  void _replaceInConfig(String old, String now) {
+    final stats0 = stats.d;
+    cfg['stream_stats'] = null;
+    if (profile != null) pdata['favorites'] = favorites.toList();
+    cfg = Map<String, dynamic>.from(jsonDecode(jsonEncode(cfg).replaceAll(old, now)) as Map);
+    cfg['stream_stats'] = stats0;
+    if (profile != null) favorites = {for (final u in (pdata['favorites'] as List?) ?? const []) '$u'};
+    if (currentSource != null) {
+      currentSource = sources.where((x) => x['id'] == currentSource!['id']).firstOrNull;
     }
-    libVersion++;
-    localLoading = false;
-    notifyListeners();
   }
 
   bool get askProfileAtStart => profiles.length > 1;
@@ -582,12 +415,72 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ sources
-  String _cachePath(String sid) => '${_dir.path}/cache/$sid.json';
+  String _base(String sid) => '${_dir.path}/cache/$sid';
+  bool _cached(String sid) => File('${_base(sid)}.raw').existsSync() || File('${_base(sid)}.json').existsSync();
+
+  LibOptions _opts() => LibOptions(
+      kids: profile?['kids'] == true, hidden: _hiddenSet(), dedupe: pset['dedupe'] != false,
+      order: [for (final g in (cfg['group_order'] as List?) ?? const []) '$g']);
+
+  final Set<String> _matched = {}; // titres des rangées TMDB vus pendant cette session
+
+  /// Liens à garder dans la vitrine : ils servent aux premières pages.
+  Set<String> _keep() => {
+        ..._matched.take(300), ...favorites.take(300), ...liveHist.keys.take(60),
+        for (final v in progress.values.whereType<Map>()) '${(v['series'] as Map?)?['url'] ?? (v['item'] as Map?)?['url'] ?? ''}',
+      };
+
+  LoadJob _job(Map<String, dynamic> src) => LoadJob(_base('${src['id']}'), _opts(),
+      secrets: secretsOf(src), keep: _keep(), favs: favorites.toList()..sort(),
+      favKeys: (cfg['fav_keys'] as Map).map((k, v) => MapEntry('$k', '$v')),
+      remapFp: '${(cfg['remap'] as Map?)?['${src['id']}|${profile?['id']}'] ?? ''}');
+
+  /// Affiche tout de suite les premières pages enregistrées (quelques centaines de titres).
+  bool _openShowcase() {
+    final src = currentSource;
+    if (src == null) return false;
+    final o = _opts();
+    final p = readLibrary('${_base('${src['id']}')}${o.kids ? '-k' : ''}.top', key: o.key, secrets: secretsOf(src));
+    if (p == null) return false;
+    _install(iptv: p);
+    ready = true;
+    return true;
+  }
+
+  int _openTok = 0;
+
+  /// Lit la bibliothèque enregistrée de la source courante, hors de l'écran principal. Faux si rien d'enregistré.
+  Future<bool> _open() async {
+    final src = currentSource!;
+    final tok = ++_openTok;
+    final sw = Stopwatch()..start();
+    final r = await compute(openLibrary, _job(src));
+    if (r == null) return false;
+    if (tok != _openTok || currentSource?['id'] != src['id']) return true;
+    final (p, remap) = r;
+    _install(iptv: p, remap: remap);
+    ready = true;
+    log('Liste « ${src['name']} » ouverte depuis le cache en ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s (${p.items.length} éléments)');
+    _showcaseT?.cancel();
+    _showcaseT = Timer(const Duration(seconds: 30), _updateShowcase);
+    return true;
+  }
+
+  Timer? _showcaseT;
+  Future<void> _updateShowcase() async {
+    final src = currentSource;
+    if (src == null || _iptv.partial || _iptv.items.isEmpty || _disposed) return;
+    final o = _opts();
+    try {
+      await compute(saveShowcase,
+          ('${_base('${src['id']}')}${o.kids ? '-k' : ''}.top', showcase(_iptv, o, _keep()), o.key, secretsOf(src)));
+    } catch (_) {}
+  }
 
   Future<void> setSource(String sid, {bool force = false}) async {
     final i = sources.indexWhere((s) => s['id'] == sid);
     if (i < 0) return;
-    // Jellyfin ne remplace jamais la liste IPTV : il alimente la bibliothèque « locale », à côté
+    // un serveur Jellyfin ne remplace jamais la liste IPTV : ses titres s'ajoutent à côté
     if (sources[i]['type'] == 'jellyfin') {
       await loadLocal(only: sid, force: force);
       return;
@@ -604,84 +497,135 @@ class AppState extends ChangeNotifier {
     cfg['last_source'] = sid;
     save();
     error = null;
-    final f = File(_cachePath(sid));
-    if (!force && await f.exists()) {
-      // l'écran affiche « Chargement… » pendant la lecture du cache (jamais un écran vide)
-      loading = true;
-      notifyListeners();
-      try {
-        final sw = Stopwatch()..start();
-        final (its, info, prep) =
-            await compute(_loadPrepared, (f.path, profile?['kids'] == true, _hiddenSet(), pset['dedupe'] != false));
-        _install(its, info, prep);
-        log('Liste « ${src['name']} » ouverte depuis le cache en ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s (${its.length} éléments)');
-        loading = false;
-        ready = true;
-        notifyListeners();
-        // liste Xtream enregistrée incomplète (chaînes ou séries manquantes) : nouvel essai en arrière-plan, une fois
-        // (pas à chaque démarrage : seulement si la liste date de plus de 6 h — sinon le serveur n'en a simplement pas)
-        final age = DateTime.now().millisecondsSinceEpoch ~/ 1000 - ((src['updated_ts'] as num?)?.toInt() ?? 0);
-        if (src['type'] == 'xtream' && !_retried.contains(sid) && age > 6 * 3600 &&
-            ((byKind['live'] ?? const []).isEmpty || (byKind['series'] ?? const []).isEmpty)) {
-          _retried.add(sid);
-          log('Liste enregistrée incomplète : nouveau chargement depuis le serveur');
-          unawaited(setSource(sid, force: true));
-        }
-        return;
-      } catch (_) {}
-    }
-    if (changed) _applyLibrary([], '');
     loading = true;
+    if (changed) {
+      _install(iptv: Prepared.empty);
+      _openShowcase();
+    }
     notifyListeners();
+    final cached = _cached(sid);
+    if (cached && (!force || _iptv.items.isEmpty || _iptv.partial)) {
+      try {
+        final ok = await _open();
+        if (currentSource?['id'] != sid) return;
+        if (ok && !force) {
+          loading = false;
+          notifyListeners();
+          // liste Xtream enregistrée incomplète (chaînes ou séries manquantes) : nouvel essai en arrière-plan, une fois
+          // (pas à chaque démarrage : seulement si la liste date de plus de 6 h — sinon le serveur n'en a simplement pas)
+          if (src['type'] == 'xtream' && !_retried.contains(sid) && _age(src) > 6 * 3600 &&
+              ((_iptv.byKind['live'] ?? const []).isEmpty || (_iptv.byKind['series'] ?? const []).isEmpty)) {
+            _retried.add(sid);
+            log('Liste enregistrée incomplète : nouveau chargement depuis le serveur');
+            unawaited(setSource(sid, force: true));
+          }
+          return;
+        }
+      } catch (e) {
+        log('Cache illisible, nouvelle lecture depuis la source : $e');
+      }
+    }
     try {
       final sw = Stopwatch()..start();
-      // Tout le travail (téléchargement, analyse, enregistrement, préparation) se fait hors de l'écran principal :
-      // l'interface reste fluide pendant l'actualisation, y compris sur une TV modeste.
-      final res = await compute(refreshWorker, <String, dynamic>{
-        'src': Map<String, dynamic>.from(src),
-        'cache': _cachePath(sid),
-        'kids': profile?['kids'] == true,
-        'hidden': _hiddenSet().toList(),
-        'dedupe': pset['dedupe'] != false,
-        'oldFp': changed ? '' : _fp,
-      });
-      if (res.head.isNotEmpty) _noteEpgHeader(src, res.head);
-      res.patch.forEach((k, v) => src[k] = v); // jeton Jellyfin gardé : les liens enregistrés restent valides
-      if (res.failed.isNotEmpty) {
+      // Premier chargement d'un compte Xtream : rubrique par rubrique, chacune s'affiche dès qu'elle est prête.
+      final steps = !cached && src['type'] == 'xtream' ? [for (final k in kKinds) [k]] : [kKinds];
+      final failed = <String, String>{};
+      for (final kinds in steps) {
+        // Téléchargement, analyse, préparation et enregistrement se font hors de l'écran principal :
+        // l'interface reste fluide pendant l'actualisation, y compris sur une TV modeste.
+        final res = await compute(refreshWorker, <String, dynamic>{
+          'src': Map<String, dynamic>.from(src), 'job': _job(src), 'kinds': kinds,
+          'oldFp': currentSource?['id'] == sid && !_iptv.partial ? _iptv.fp : '',
+        });
+        if (!sources.any((x) => x['id'] == sid)) return; // source supprimée entre-temps
+        if (res.head.isNotEmpty) _noteEpgHeader(src, res.head);
+        res.patch.forEach((k, v) => src[k] = v);
+        failed.addAll(res.failed);
+        if (currentSource?['id'] != sid) return;
+        final prep = res.prep;
+        if (prep == null) {
+          if (res.info.isNotEmpty) sourceInfo = res.info;
+          log('Actualisation : aucune nouveauté (${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s)');
+        } else {
+          final before = _iptv.partial ? const <String, int>{} : _iptv.counts;
+          _install(iptv: prep, remap: res.remap);
+          log('Actualisation en ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s : ${res.count} éléments${_delta(before, prep.counts)}');
+          notifyListeners();
+        }
+      }
+      if (failed.isNotEmpty) {
         const names = {'live': 'chaînes TV', 'movie': 'films', 'series': 'séries'};
-        for (final e in res.failed.entries) {
+        for (final e in failed.entries) {
           log('⚠ ${names[e.key]} non reçues du serveur Xtream : ${e.value}');
         }
-        error = "Le serveur n'a pas envoyé les ${res.failed.keys.map((k) => names[k]).join(' et ')}"
+        error = "Le serveur n'a pas envoyé les ${failed.keys.map((k) => names[k]).join(' et ')}"
             ". Réessayez avec « Actualiser » dans quelques minutes.";
       }
       src['updated_ts'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       save();
-      if (currentSource?['id'] == sid) {
-        final prep = res.prep;
-        if (prep == null) {
-          sourceInfo = res.info;
-          log('Actualisation : aucune nouveauté (${res.count} éléments, ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s)');
-        } else {
-          final before = _raw.length;
-          _install(res.raw, res.info, prep);
-          log('Actualisation en ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)} s : ${res.count} éléments'
-              '${before > 0 ? ' (${res.count - before >= 0 ? '+' : ''}${res.count - before})' : ''}');
-          if (src['type'] == 'jellyfin') {
-            final urls = [for (final i in res.raw) if (i.logo.isNotEmpty) i.logo];
-            unawaited(DiskImage.prefetch(urls, parallel: 6, max: 3000).then((n) {
-              if (n > 0) log('Jellyfin : $n jaquettes mises en cache');
-            }));
-          }
-        }
-      }
     } catch (e) {
       error = 'Impossible de charger « ${src['name']} » : $e';
+      log('⚠ $error');
     } finally {
-      loading = false;
-      ready = true;
-      notifyListeners();
+      if (currentSource?['id'] == sid) {
+        loading = false;
+        ready = true;
+        notifyListeners();
+      }
     }
+  }
+
+  /// « (+12 films, -3 séries) »
+  static String _delta(Map<String, int> a, Map<String, int> b) {
+    if (a.values.every((v) => v == 0)) return '';
+    final l = [
+      for (final (k, n) in const [('live', 'chaînes'), ('movie', 'films'), ('series', 'séries')])
+        if ((b[k] ?? 0) != (a[k] ?? 0)) '${(b[k] ?? 0) > (a[k] ?? 0) ? '+' : ''}${(b[k] ?? 0) - (a[k] ?? 0)} $n',
+    ];
+    return l.isEmpty ? '' : ' (${l.join(', ')})';
+  }
+
+  /// Âge de la liste enregistrée d'une source, en secondes.
+  static int _age(Map<String, dynamic> src) =>
+      DateTime.now().millisecondsSinceEpoch ~/ 1000 - ((src['updated_ts'] as num?)?.toInt() ?? 0);
+
+  /// Actualisation demandée à la main : la liste IPTV et tous les serveurs Jellyfin.
+  Future<void> refreshAll() => Future.wait([
+        if (currentSource != null) setSource('${currentSource!['id']}', force: true),
+        if (localSources.isNotEmpty) loadLocal(force: true),
+      ]);
+
+  Timer? _syncT;
+
+  /// Peu après l'ouverture : si les listes sont anciennes, elles sont actualisées en arrière-plan.
+  void _startSync() {
+    if (playing || loading) {
+      _syncT = Timer(const Duration(seconds: 60), _startSync);
+      return;
+    }
+    _autoRefresh('après l’ouverture');
+  }
+
+  bool _autoRefresh(String when) {
+    final h = (pset['auto_refresh_h'] as num? ?? 24).toInt();
+    if (h <= 0 || playing) return false;
+    var any = false;
+    if (!localLoading) {
+      for (final src in localSources) {
+        if (_age(src) > h * 3600) {
+          unawaited(loadLocal(only: '${src['id']}', force: true));
+          any = true;
+          break;
+        }
+      }
+    }
+    final src = currentSource;
+    if (src != null && !loading && _age(src) > h * 3600) {
+      log('Actualisation automatique de « ${src['name']} » ($when)');
+      unawaited(setSource('${src['id']}', force: true));
+      any = true;
+    }
+    return any;
   }
 
   /// Premier lancement sur Windows : reprend la configuration de l'ancienne version (sources, profils, favoris,
@@ -783,15 +727,17 @@ class AppState extends ChangeNotifier {
 
   Future<void> deleteSource(String sid) async {
     sources.removeWhere((s) => s['id'] == sid);
-    try {
-      await File(_cachePath(sid)).delete();
-    } catch (_) {}
+    for (final f in cacheFiles(_base(sid))) {
+      try {
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
     try {
       await File('${_dir.path}/playlists/$sid.m3u').delete();
     } catch (_) {}
     if (currentSource?['id'] == sid) {
       currentSource = null;
-      _applyLibrary([], '');
+      _install(iptv: Prepared.empty);
       if (iptvSources.isNotEmpty) unawaited(setSource(iptvSources.first['id'] as String));
     }
     unawaited(loadLocal());
@@ -800,79 +746,133 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ bibliothèque
-  void _applyLibrary(List<Item> raw, String info) =>
-      _install(raw, info, prepareLibrary((raw, profile?['kids'] == true, _hiddenSet(), pset['dedupe'] != false)));
-
-  int _rebuildTok = 0;
-
-  /// Reconstruit la bibliothèque affichée (profil enfant, doublons, catégories masquées) sans bloquer l'écran :
-  /// la liste enregistrée est relue et préparée dans un isolat.
+  /// Reconstruit la bibliothèque affichée (profil enfant, doublons, catégories masquées) sans bloquer l'écran.
   Future<void> _rebuild({bool hideFirst = false}) async {
-    if (localSources.isNotEmpty) unawaited(loadLocal()); // filtre du profil enfant aussi sur Jellyfin
-    final sid = '${currentSource?['id'] ?? ''}';
-    final tok = ++_rebuildTok;
-    if (sid.isEmpty || _raw.isEmpty || !File(_cachePath(sid)).existsSync()) {
-      _applyLibrary(_raw, sourceInfo);
+    if (hideFirst) _install(iptv: Prepared.empty, local: Prepared.empty); // profil enfant : l'ancien contenu disparaît d'abord
+    if (localSources.isNotEmpty) {
+      _openLocalShowcase();
+      unawaited(loadLocal());
+    }
+    final src = currentSource;
+    if (src == null || !_cached('${src['id']}')) {
       notifyListeners();
       return;
     }
-    if (hideFirst) {
-      // profil enfant : on retire tout de suite l'ancien contenu, avant de le remplacer
-      items = [];
-      byKind = {'live': [], 'movie': [], 'series': []};
-      byUrl = {};
-      libVersion++;
-      loading = true;
-      notifyListeners();
-    }
+    if (hideFirst) _openShowcase();
+    loading = true;
+    notifyListeners();
     try {
-      final (its, info, prep) = await compute(
-          _loadPrepared, ('${_cachePath(sid)}', profile?['kids'] == true, _hiddenSet(), pset['dedupe'] != false));
-      if (tok == _rebuildTok && '${currentSource?['id']}' == sid) _install(its, info, prep);
+      await _open();
     } catch (e) {
       log('Reconstruction de la liste impossible : $e');
     } finally {
-      if (tok == _rebuildTok) {
-        loading = false;
-        notifyListeners();
-      }
+      loading = false;
+      notifyListeners();
     }
   }
 
   Set<String> _hiddenSet() => ((cfg['hidden_groups'] as List?) ?? const []).map((e) => '$e').toSet();
 
-  void _install(List<Item> raw, String info, Prepared prep) {
-    _raw = raw;
-    _fp = prep.fp;
-    sourceInfo = info;
-    items = prep.items;
-    byKind = prep.byKind;
-    byUrl = prep.byUrl;
-    for (final it in localItems) {
-      byUrl[it.url] = it;
+  /// Met en place une nouvelle liste IPTV et / ou une nouvelle médiathèque Jellyfin.
+  void _install({Prepared? iptv, Prepared? local, Remap? remap}) {
+    if (local != null) _local = local;
+    if (iptv != null) {
+      _iptv = iptv;
+      sourceInfo = iptv.info;
+      if (remap != null) _applyRemap(remap);
+      if (iptv.alias.isNotEmpty) _applyAlias(iptv.alias);
     }
-    _titles
-      ..clear()
-      ..addAll(prep.titles);
-    _remapSaved();
     libVersion++;
-    _recentMemo.clear();
     _derived.clear();
-    prep.recent.forEach((k, v) => _recentMemo[k] = (libVersion, v));
+    _twins = null;
+    byKind = {
+      'live': _iptv.byKind['live'] ?? const [],
+      for (final k in const ['movie', 'series'])
+        k: _joined(_iptv.byKind[k] ?? const [], _local.byKind[k] ?? const []),
+    };
+    byUrl = _local.items.isEmpty ? _iptv.byUrl : _Both(_local.byUrl, _iptv.byUrl);
+    final shown = '${currentSource?['id']}|${_iptv.fp}|${_iptv.counts}|${_local.fp}|${_local.counts}';
+    if (shown != _shown) {
+      _shown = shown;
+      showVersion++;
+    }
   }
 
-  // Tri « derniers ajouts » calculé une seule fois par version de bibliothèque
-  // (avant : la liste entière était retriée à chaque reconstruction de la page → blocage sur TV).
-  final Map<String, (int, List<Item>)> _recentMemo = {};
-  final Map<String, (int, List<CatTile>)> _catMemo = {};
+  static List<Item> _joined(List<Item> a, List<Item> b) => b.isEmpty ? a : (a.isEmpty ? b : [...b, ...a]);
 
-  List<Item> recent(String kind, int n) {
-    final memo = _recentMemo[kind];
-    if (memo != null && memo.$1 == libVersion && memo.$2.length >= n) return memo.$2.take(n).toList();
-    final top = recentOf(byKind[kind] ?? [], max(n, 200));
-    _recentMemo[kind] = (libVersion, top);
-    return top.take(n).toList();
+  /// Favoris dont le lien a changé à l'actualisation, retrouvés par nom de chaîne ou par titre.
+  void _applyRemap(Remap r) {
+    final (favs, keys, moved, fp) = r;
+    final before = {for (final u in keys.keys) u};
+    if (moved > 0) {
+      // les favoris ajoutés ou retirés pendant la lecture sont respectés
+      final kept = favorites.where((u) => !before.contains(u) || favs.contains(u));
+      favorites = {...kept, ...favs};
+      log('$moved favori(s) retrouvé(s) après l\'actualisation de la liste');
+    }
+    cfg['fav_keys'] = <String, dynamic>{...(cfg['fav_keys'] as Map).cast<String, dynamic>(), ...keys};
+    (cfg['remap'] ??= <String, dynamic>{})['${currentSource?['id']}|${profile?['id']}'] = fp;
+    save();
   }
+
+  /// Chaînes regroupées : favoris et historique suivent le lien qui représente la chaîne.
+  void _applyAlias(Map<String, String> alias) {
+    final moved = favorites.where(alias.containsKey).map((u) => alias[u]!).toSet();
+    if (moved.isNotEmpty) favorites = favorites.where((u) => !alias.containsKey(u)).toSet()..addAll(moved);
+    final h = liveHist;
+    for (final u in h.keys.where(alias.containsKey).toList()) {
+      final to = alias[u]!;
+      h[to] = ((h[to] as num?) ?? 0) + ((h.remove(u) as num?) ?? 0);
+    }
+  }
+
+  // ------------------------------------------------------------ même titre dans plusieurs sources
+  Map<String, List<Item>>? _twins; // lien → les autres versions (dans l'autre source)
+  final Set<String> _hiddenTwins = {}; // versions non répétées dans les listes communes
+
+  Map<String, List<Item>> get _twinMap {
+    final known = _twins;
+    if (known != null) return known;
+    final m = <String, List<Item>>{};
+    _hiddenTwins.clear();
+    if (pset['merge_sources'] != false) {
+      for (final k in const ['movie', 'series']) {
+        (_local.titles[k] ?? const {}).forEach((key, mine) {
+          final theirs = _iptv.titles[k]?[key];
+          if (theirs == null) return;
+          for (final a in mine) {
+            for (final b in theirs) {
+              if (a.year.isNotEmpty && b.year.isNotEmpty && a.year != b.year) continue;
+              (m[a.url] ??= []).add(b);
+              (m[b.url] ??= []).add(a);
+              _hiddenTwins.add(localDown.contains(a.tvgId) ? a.url : b.url);
+            }
+          }
+        });
+      }
+    }
+    return _twins = m;
+  }
+
+  /// Le même titre dans une autre source (Jellyfin ou liste IPTV), pour pouvoir choisir ou se dépanner.
+  List<Item> alternates(Item it) => _twinMap[it.url] ?? const [];
+
+  /// Réunit deux listes déjà triées, sans répéter un titre présent dans les deux sources.
+  List<Item> _mix(List<Item> a, List<Item> b, num Function(Item) key) {
+    if (b.isEmpty) return a;
+    _twinMap;
+    final out = <Item>[];
+    var i = 0, j = 0;
+    while (i < a.length || j < b.length) {
+      final it = j >= b.length || (i < a.length && key(a[i]) > key(b[j])) ? a[i++] : b[j++];
+      if (!_hiddenTwins.contains(it.url)) out.add(it);
+    }
+    return out;
+  }
+
+  /// Les derniers ajouts d'un type, toutes sources réunies.
+  List<Item> recent(String kind, int n) => _memo('recent|$kind',
+      () => _mix(_iptv.recent[kind] ?? const [], _local.recent[kind] ?? const [], (i) => i.addedInt)).take(n).toList();
 
   // Listes dérivées, calculées une fois par version de bibliothèque : les pages les relisent à chaque reconstruction.
   final Map<String, (int, Object)> _derived = {};
@@ -886,53 +886,53 @@ class AppState extends ChangeNotifier {
 
   /// Tous les titres d'un type, les plus récents d'abord (ne pas modifier la liste renvoyée).
   List<Item> newestFirst(String kind) => _memo('new|$kind',
-      () => List<Item>.of(byKind[kind] ?? const [])..sort((a, b) => b.addedInt.compareTo(a.addedInt)));
+      () => _mix(_iptv.newest[kind] ?? _iptv.byKind[kind] ?? const [], _local.newest[kind] ?? const [], (i) => i.addedInt));
+
+  static double _rate(Item i) => double.tryParse(i.ratingStr) ?? 0;
 
   /// Tous les titres d'un type, les mieux notés d'abord (ne pas modifier la liste renvoyée).
-  List<Item> topRated(String kind) => _memo('top|$kind', () {
-        final l = [for (final i in byKind[kind] ?? const <Item>[]) (double.tryParse(i.ratingStr) ?? 0, i)]
-          ..sort((a, b) => b.$1.compareTo(a.$1));
-        return [for (final e in l) e.$2];
-      });
+  List<Item> topRated(String kind) => _memo('top|$kind',
+      () => _mix(_iptv.top[kind] ?? _iptv.byKind[kind] ?? const [], _local.top[kind] ?? const [], _rate));
 
   /// Titres d'une catégorie (genre), dans l'ordre du fournisseur (ne pas modifier la liste renvoyée).
-  List<Item> inGroup(String kind, String group) =>
-      _memo('groups|$kind', () {
-        final m = <String, List<Item>>{};
-        for (final i in byKind[kind] ?? const <Item>[]) {
-          (m[i.group] ??= []).add(i);
+  List<Item> inGroup(String kind, String group, {bool local = false}) => _memo('group|$kind|$group|$local', () {
+        if (local) return _local.groups[kind]?[group] ?? const <Item>[];
+        final mine = _local.groups[kind]?[_genres(kind)[group] ?? group] ?? const <Item>[];
+        return _joined(_iptv.groups[kind]?[group] ?? const [], mine);
+      });
+
+  /// Catégories sous lesquelles un titre est affiché (un genre Jellyfin rejoint la catégorie IPTV de même nom).
+  Iterable<String> shownGroups(Item it) => it.genres.isEmpty ? [it.group] : it.groups.map((g) => _iptvGroup(it.kind)[g] ?? g);
+  Map<String, String> _iptvGroup(String kind) =>
+      _memo('ungenres|$kind', () => {for (final e in _genres(kind).entries) e.value: e.key});
+
+  /// Catégorie IPTV → genre Jellyfin de même nom (« VOD | ACTION » et « Action »).
+  Map<String, String> _genres(String kind) => _memo('genres|$kind', () {
+        final mine = {for (final c in _local.cats[kind] ?? const <Cat>[]) norm(prettyGroup(c.$1)): c.$1};
+        if (mine.isEmpty) return const {};
+        final out = <String, String>{};
+        for (final c in _iptv.cats[kind] ?? const <Cat>[]) {
+          final g = mine.remove(norm(prettyGroup(c.$1)));
+          if (g != null) out[c.$1] = g;
         }
-        return m;
-      })[group] ??
-      const [];
+        return out;
+      });
 
   Item? matchTitle(String kind, String title, [String original = '', String year = '']) {
     for (final t in [title, original]) {
       if (t.isEmpty) continue;
-      final c = _titles[kind]?[titleKey(t)];
-      if (c != null && c.isNotEmpty) {
-        if (year.isNotEmpty) {
-          for (final x in c) {
-            if (x.year == year) return x;
-          }
-        }
-        return c.first;
-      }
-    }
-    // pas dans la liste IPTV : peut-être dans Jellyfin (bibliothèque locale)
-    for (final t in [title, original]) {
-      if (t.isEmpty) continue;
-      final k = titleKey(t);
-      final hits = (localByKind[kind] ?? const <Item>[]).where((i) => titleKey(i.title) == k).toList();
-      if (hits.isEmpty) continue;
-      return hits.firstWhere((x) => year.isNotEmpty && x.year == year, orElse: () => hits.first);
+      final key = titleKey(t);
+      final c = _joined(_iptv.titles[kind]?[key] ?? const [], _local.titles[kind]?[key] ?? const []);
+      if (c.isEmpty) continue;
+      final it = c.firstWhere((x) => year.isNotEmpty && x.year == year, orElse: () => c.first);
+      _matched.add(it.url);
+      return it;
     }
     return null;
   }
 
   List<Item> titlesWithActor(String name) {
-    final urls = _actorIndex[norm(name)] ?? {};
-    return [...items, ...localItems].where((i) => urls.contains(i.url)).toList();
+    return [for (final u in _actorIndex[norm(name)] ?? const <String>{}) if (byUrl[u] != null) byUrl[u]!];
   }
 
   static final _yearRe = RegExp(r'^(19|20)\d\d$');
@@ -944,7 +944,7 @@ class AppState extends ChangeNotifier {
     if (terms.isEmpty) return [];
     final years = terms.where(_yearRe.hasMatch).toList();
     final words = terms.where((t) => !_yearRe.hasMatch(t)).toList();
-    final pool = (local ? localByKind : byKind)[kind] ?? const <Item>[];
+    final pool = (local ? _local : _iptv).byKind[kind] ?? const <Item>[];
     bool ok(Item i) {
       if (!words.every(i.q.contains)) return false;
       for (final y in years) {
@@ -973,55 +973,38 @@ class AppState extends ChangeNotifier {
     for (final i in live) {
       if (favorites.contains(i.url) && seen.add(i.url)) out.add(i);
     }
-    final counts = <String, int>{};
-    for (final i in live) {
-      if (i.country != 'ZZ') counts[i.country] = (counts[i.country] ?? 0) + 1;
-    }
-    String? top;
-    if (counts.isNotEmpty) top = (counts.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first.key;
+    final top = _iptv.topCountry;
     for (final i in live) {
       if (out.length >= n) break;
-      if ((top == null || i.country == top) && seen.add(i.url)) out.add(i);
+      if ((top.isEmpty || i.country == top) && seen.add(i.url)) out.add(i);
     }
     return out.take(n).toList();
   }
 
-  List<CatTile> categories(String kind, {int limit = 10000, bool special = false}) {
-    final mk = '$kind|$limit|$special';
-    final memo = _catMemo[mk];
-    if (memo != null && memo.$1 == libVersion) return memo.$2;
-    final r = _categories(kind, limit: limit, special: special);
-    _catMemo[mk] = (libVersion, r);
-    return r;
-  }
+  /// Catégories d'un type, dans l'ordre choisi puis les plus fournies d'abord ; les genres de Jellyfin s'y ajoutent.
+  List<CatTile> categories(String kind, {int limit = 10000, bool special = false}) =>
+      _memo('cats|$kind|$limit|$special', () => _categories(kind, limit: limit, special: special));
 
   List<CatTile> _categories(String kind, {int limit = 10000, bool special = false}) {
-    final pool = byKind[kind] ?? [];
-    final counts = <String, int>{};
-    final firstImg = <String, String>{};
-    for (final i in pool) {
-      counts[i.group] = (counts[i.group] ?? 0) + 1;
-      if (i.logo.isNotEmpty) firstImg.putIfAbsent(i.group, () => i.logo);
-    }
     final unit = kind == 'live' ? 'chaîne' : 'titre';
-    final out = <CatTile>[];
-    if (special) {
-      out.add(CatTile(kind: kind, special: true, name: {
-            'movie': 'Films par catégories', 'series': 'Séries par catégories', 'live': 'Chaînes par catégories'
-          }[kind]!));
-    }
-    final order = {for (final (i, g) in ((cfg['group_order'] as List?) ?? const []).indexed) '$g': i};
-    final entries = counts.entries.toList()
-      ..sort((a, b) {
-        final oa = order[a.key] ?? 1000000, ob = order[b.key] ?? 1000000;
-        return oa != ob ? oa.compareTo(ob) : b.value.compareTo(a.value);
-      });
-    for (final e in entries.take(limit)) {
-      final cc = kind == 'live' ? detectCountry(group: e.key) : 'ZZ';
-      final u = e.value > 1 ? '${unit}s' : unit;
-      out.add(CatTile(
-          kind: kind, group: e.key, name: prettyGroup(e.key),
-          sub: cc != 'ZZ' ? '${countryName(cc)} · ${e.value} $u' : '${e.value} $u', logo: firstImg[e.key] ?? ''));
+    final out = <CatTile>[
+      if (special)
+        CatTile(kind: kind, special: true, name: {
+          'movie': 'Films par catégories', 'series': 'Séries par catégories', 'live': 'Chaînes par catégories'
+        }[kind]!),
+    ];
+    final same = _genres(kind);
+    final mine = {for (final c in _local.cats[kind] ?? const <Cat>[]) c.$1: c};
+    final all = <Cat>[
+      for (final c in _iptv.cats[kind] ?? const <Cat>[])
+        if (mine.remove(same[c.$1]) case final m?) (c.$1, c.$2 + m.$2, m.$3.isNotEmpty ? m.$3 : c.$3) else c,
+      ...mine.values,
+    ];
+    for (final (group, n, logo) in orderedCats(all, _opts().order).take(limit)) {
+      final cc = kind == 'live' ? detectCountry(group: group) : 'ZZ';
+      final u = n > 1 ? '${unit}s' : unit;
+      out.add(CatTile(kind: kind, group: group, name: prettyGroup(group),
+          sub: cc != 'ZZ' ? '${countryName(cc)} · $n $u' : '$n $u', logo: logo));
     }
     return out;
   }
@@ -1352,6 +1335,7 @@ class AppState extends ChangeNotifier {
     pset[key] = v;
     save();
     if (key == 'dedupe' && old != v) unawaited(_rebuild());
+    if (key == 'merge_sources' && old != v) _install();
     notifyListeners();
     return v;
   }
@@ -1410,6 +1394,8 @@ class AppState extends ChangeNotifier {
     _disposed = true;
     _maintT?.cancel();
     _idleT?.cancel();
+    _syncT?.cancel();
+    _showcaseT?.cancel();
     if (_saveTimer?.isActive ?? false) save(now: true); // enregistrement en attente : fait tout de suite
     _life?.dispose();
     unawaited(admin?.stop());
@@ -1430,75 +1416,17 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Favoris et historique dont le lien a changé à l'actualisation : retrouvés par nom de chaîne / titre.
-  void _remapSaved() {
-    if (items.isEmpty) return;
-    final km = (cfg['fav_keys'] as Map).map((k, v) => MapEntry('$k', '$v'));
-    for (final u in favorites) {
-      final it = byUrl[u];
-      if (!km.containsKey(u) && it != null) {
-        final k = stableKey(it);
-        if (k != null) km[u] = k;
-      }
-    }
-    final (favs, newmap, n) = remapUrls(favorites.toList()..sort(), km, items);
-    if (n > 0) {
-      favorites = favs.toSet();
-      log('$n favori(s) retrouvé(s) après l\'actualisation de la liste');
-    }
-    cfg['fav_keys'] = {...km, ...newmap};
-    final alias = <String, String>{};
-    for (final it in byKind['live'] ?? const <Item>[]) {
-      for (final v in it.variants) {
-        if (v.url != it.url) alias[v.url] = it.url;
-      }
-    }
-    if (alias.isNotEmpty) {
-      final moved = favorites.where(alias.containsKey).map((u) => alias[u]!).toSet();
-      if (moved.isNotEmpty) favorites = favorites.where((u) => !alias.containsKey(u)).toSet()..addAll(moved);
-      final h = liveHist;
-      for (final u in h.keys.where(alias.containsKey).toList()) {
-        final to = alias[u]!;
-        h[to] = ((h[to] as num?) ?? 0) + ((h.remove(u) as num?) ?? 0);
-      }
-    }
-  }
-
   // ------------------------------------------------------------ maintenance
   DateTime _lastClean = DateTime.fromMillisecondsSinceEpoch(0);
 
   Timer? _idleT;
   void _idleRefresh() {
-    final h = (pset['auto_refresh_h'] as num? ?? 24).toInt();
-    if (h > 0 && !localLoading && !playing && idle) {
-      for (final src in localSources) {
-        final upd = (src['updated_ts'] as num?)?.toInt() ?? 0;
-        if (DateTime.now().millisecondsSinceEpoch ~/ 1000 - upd > h * 3600) {
-          unawaited(loadLocal(only: '${src['id']}', force: true));
-          break;
-        }
-      }
-    }
-    final src = currentSource;
-    final upd = (src?['updated_ts'] as num?)?.toInt() ?? 0;
-    if (h > 0 && src != null && !loading && !playing && idle &&
-        DateTime.now().millisecondsSinceEpoch ~/ 1000 - upd > h * 3600) {
-      log('Actualisation automatique de « ${src['name']} » (télécommande au repos)');
-      unawaited(setSource('${src['id']}', force: true));
-    }
+    if (idle) _autoRefresh('télécommande au repos');
   }
 
   Future<void> maintenanceTick() async {
     final now = DateTime.now();
     if (pset['auto_backup'] != false) await autoBackup();
-    final h = (pset['auto_refresh_h'] as num? ?? 24).toInt();
-    final src = currentSource;
-    final upd = (src?['updated_ts'] as num?)?.toInt() ?? 0;
-    // seulement quand la télécommande est au repos (l'actualisation occupe le processeur : saccades si l'on navigue)
-    if (h > 0 && src != null && !loading && now.millisecondsSinceEpoch ~/ 1000 - upd > h * 3600 && !playing && idle) {
-      log('Actualisation automatique de « ${src['name']} »');
-      unawaited(setSource('${src['id']}', force: true));
-    }
     if (now.difference(_lastClean).inHours >= 24) unawaited(cleanNow());
     if (autoCacheRelax(cfg)) log('Profil AUTO : connexion stable, mémoire tampon ramenée à ${cfg['auto_live_cache']} s');
     save();
@@ -1673,13 +1601,4 @@ class AppState extends ChangeNotifier {
     final r = Random();
     return List.generate(12, (_) => '0123456789abcdef'[r.nextInt(16)]).join();
   }
-}
-
-/// Lit et analyse un fichier M3U (exécuté dans un isolat séparé) ; renvoie aussi l'en-tête (guide TV).
-(List<Item>, String) _parseM3uFile(String path) {
-  final text = decodeBody(File(path).readAsBytesSync());
-  if (!RegExp('#EXTINF', caseSensitive: false).hasMatch(text)) {
-    throw Exception("Le contenu reçu n'est pas une liste M3U valide.");
-  }
-  return (parseM3u(text), text.length > 4000 ? text.substring(0, 4000) : text);
 }

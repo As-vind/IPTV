@@ -73,22 +73,30 @@ class _BrowseViewState extends State<BrowseView> {
     }
     if (_groupsOf == _country) return;
     _groupsOf = _country;
-    final seen = <String>{for (final i in pool) if (_country == '*' || i.country == _country) i.group};
+    final seen = <String>{for (final i in pool) if (_country == '*' || i.country == _country) ...(widget.local ? i.groups : s.shownGroups(i))};
     // la catégorie par laquelle on est entré vient en tête : elle est visible tout de suite
     final first = widget.initialGroup;
     _groups = [if (first != null && seen.remove(first)) first, ...seen];
   }
 
   List<Item> _compute(AppState s) {
-    var res = (widget.local ? s.localByKind : s.byKind)[widget.kind] ?? [];
+    final kind = widget.kind;
+    // déjà triées à la préparation de la liste : rien à retrier pour « Tout »
+    final ready = !widget.local && kind != 'live' && _group == '*' && _sort >= 2;
+    var res = _group != '*'
+        ? s.inGroup(kind, _group, local: widget.local)
+        : ready
+            ? (_sort == 2 ? s.newestFirst(kind) : s.topRated(kind))
+            : (widget.local ? s.localByKind : s.byKind)[kind] ?? const <Item>[];
     if (_country != '*') res = res.where((i) => i.country == _country).toList();
-    if (_group != '*') res = res.where((i) => i.group == _group).toList();
     if (_q.isNotEmpty) {
       final terms = norm(_q).split(whitespaceRe).where((e) => e.isNotEmpty).toList();
       res = res.where((i) => terms.every(i.q.contains)).toList();
     }
     if (_sort == 1) {
-      res = List.of(res)..sort((a, b) => norm(a.title).compareTo(norm(b.title)));
+      res = sortedByTitle(res);
+    } else if (ready) {
+      return res;
     } else if (_sort == 2) {
       res = List.of(res)..sort((a, b) => b.addedInt.compareTo(a.addedInt));
     } else if (_sort == 3) {
@@ -212,7 +220,7 @@ class FavoritesView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final favs = s.items.where((i) => s.favorites.contains(i.url)).toList();
+    final favs = [for (final u in s.favorites) if (s.byUrl[u] case final it?) it]..sort((a, b) => a.title.compareTo(b.title));
     if (favs.isEmpty) {
       return Center(
         child: Padding(

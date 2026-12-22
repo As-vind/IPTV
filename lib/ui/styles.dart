@@ -288,14 +288,14 @@ class _MosaicPageState extends State<MosaicPage> {
     _key = key;
     final kind = widget.kind;
     var l = kind == null ? _pool(s, null, n: 200) : (_sort == 2 ? s.topRated(kind) : s.newestFirst(kind));
-    if (_filter == 'movie' || _filter == 'series') {
-      l = l.where((i) => i.kind == _filter).toList();
+    if (kind == null) {
+      if (_filter.isNotEmpty) l = l.where((i) => i.kind == _filter).toList();
     } else if (_filter.isNotEmpty) {
-      l = l.where((i) => i.group == _filter).toList();
+      final only = {for (final i in s.inGroup(kind, _filter)) i.url};
+      l = l.where((i) => only.contains(i.url)).toList();
     }
     if (_sort == 1) {
-      final t = [for (final i in l) (norm(i.title.isEmpty ? i.name : i.title), i)]..sort((a, b) => a.$1.compareTo(b.$1));
-      l = [for (final e in t) e.$2];
+      l = sortedByTitle(l);
     } else if (_sort == 2 && kind == null) {
       l = List.of(l)..sort((a, b) => (double.tryParse(b.ratingStr) ?? 0).compareTo(double.tryParse(a.ratingStr) ?? 0));
     }
@@ -502,8 +502,8 @@ class _ImmersivePageState extends State<ImmersivePage> {
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    if (_built != s.libVersion) {
-      _built = s.libVersion;
+    if (_built != s.showVersion) {
+      _built = s.showVersion;
       _feat = _featured(s, widget.kind, 14);
     }
     final kind = widget.kind;
@@ -768,8 +768,8 @@ class _MagazinePageState extends State<MagazinePage> {
   int _i = 0;
 
   void _prepare(AppState s) {
-    if (_built == s.libVersion) return;
-    _built = s.libVersion;
+    if (_built == s.showVersion) return;
+    _built = s.showVersion;
     _feat = _featured(s, widget.kind, 8);
     final pool = [
       for (final k in widget.kind == null ? const ['movie', 'series'] : [widget.kind!])

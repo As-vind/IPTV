@@ -129,8 +129,8 @@ class _DetailScreenState extends State<DetailScreen> {
       prettyGroup(widget.item.group),
     ].where((e) => e.isNotEmpty && e != 'null').join('   ·   ');
     final cast = ((m?['cast'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).where((c) => '${c['name']}'.isNotEmpty).toList();
-    final similar = (s.byKind[widget.item.kind] ?? [])
-        .where((i) => i.group == widget.item.group && i.url != widget.item.url)
+    final similar = s.inGroup(widget.item.kind, s.shownGroups(widget.item).first)
+        .where((i) => i.url != widget.item.url)
         .take(30)
         .toList();
     final fav = s.isFav(widget.item.url);

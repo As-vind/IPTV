@@ -361,6 +361,7 @@ const List<Setting> kSettings = [
   Setting('Lecture', 'reconnect', 'Reconnexion automatique', 'bool', true),
   Setting('Lecture', 'fallback', 'Basculer vers un autre flux / une qualité inférieure en cas de blocage', 'bool', true),
   Setting('Chaînes', 'dedupe', 'Regrouper les chaînes en double (SD, HD, FHD, 4K)', 'bool', true),
+  Setting('Affichage', 'merge_sources', 'Ne pas répéter un titre présent à la fois dans Jellyfin et dans la liste IPTV', 'bool', true),
   Setting('Chaînes', 'quality', 'Qualité des chaînes', 'choice', 'auto', choices: [
     ('auto', "AUTO (selon le débit, l'écran et la stabilité)"),
     ('4k', '4K'),
