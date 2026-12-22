@@ -25,6 +25,7 @@ import 'sync.dart';
 import 'system.dart';
 import 'text.dart';
 import 'updater.dart';
+import 'vault.dart';
 import 'wallpaper.dart';
 import 'xtream.dart';
 
@@ -180,7 +181,7 @@ class AppState extends ChangeNotifier {
     String? saved;
     try {
       saved = _prefs.getString('config');
-      if (saved != null) cfg = Map<String, dynamic>.from(jsonDecode(saved) as Map);
+      if (saved != null) cfg = await _reveal(saved);
     } catch (_) {}
     final migrated = saved == null && Platform.isWindows && await _importOldWindows();
     cfg.putIfAbsent('sources', () => <dynamic>[]);
@@ -222,6 +223,7 @@ class AppState extends ChangeNotifier {
       currentSource = srcs.firstWhere((x) => x['id'] == sid);
       _openShowcase(); // premières pages prêtes avant la première image
       unawaited(setSource(sid));
+      error = _lost;
     }
     if (localSources.isNotEmpty) {
       _openLocalShowcase();
@@ -466,13 +468,94 @@ class AppState extends ChangeNotifier {
   void save({bool now = false}) {
     if (profile != null) pdata['favorites'] = favorites.toList()..sort();
     _saveTimer?.cancel();
-    void doSave() => _prefs.setString('config', jsonEncode(cfg));
     if (now) {
-      doSave();
+      _write();
     } else {
-      _saveTimer = Timer(const Duration(seconds: 2), doSave);
+      _saveTimer = Timer(const Duration(seconds: 2), _write);
     }
   }
+
+  // ------------------------------------------------------------ identifiants (coffre de l'appareil)
+  @visibleForTesting
+  static Vault vault = const Vault();
+  Map<String, dynamic> _safe = {}; // contenu connu du coffre
+  String? _lost; // identifiants que l'appareil n'a pas su rendre
+  bool _unread = false; // coffre illisible au démarrage : à relire avant d'y écrire
+  bool? _vaultOk; // nul : pas encore essayé
+  bool _vaultBusy = false;
+
+  Future<Map<String, dynamic>> _reveal(String saved) async {
+    final inside = saved.contains('"vault":true') || saved.contains('\u2039tmdb\u203a');
+    try {
+      _safe = await vault.read() ?? {};
+      if (inside) _vaultOk = true;
+    } catch (e) {
+      _unread = true;
+      if (inside) log('⚠ Coffre des identifiants illisible : $e');
+    }
+    final c = revealConfig(saved, _safe);
+    for (final x in (c['sources'] as List?) ?? const []) {
+      if (x is Map && x['vault'] == true) {
+        _lost = 'Le mot de passe de « ${x['name']} » doit être saisi à nouveau (Paramètres, Sources, Modifier).';
+      }
+    }
+    return c;
+  }
+
+  /// Enregistre la configuration. Nouveaux identifiants : la version complète n'est remplacée par celle sans
+  /// identifiants qu'une fois ceux-ci relus depuis le coffre, pour ne jamais perdre un compte.
+  void _write() {
+    final (text, secrets) = protectConfig(cfg);
+    final known = secrets.entries.every((e) => jsonEncode(_safe[e.key]) == jsonEncode(e.value));
+    if (known && _vaultOk != false) {
+      _prefs.setString('config', text);
+      return;
+    }
+    _prefs.setString('config', jsonEncode(cfg));
+    if (_vaultOk == false || _vaultBusy) return;
+    _vaultBusy = true;
+    // les comptes supprimés restent quelques jours dans le coffre : les sauvegardes automatiques en ont besoin
+    final next = <String, dynamic>{..._safe, ...secrets};
+    while (next.length > 40) {
+      next.remove(next.keys.firstWhere((k) => !secrets.containsKey(k), orElse: () => next.keys.first));
+    }
+    unawaited(() async {
+      var ok = false;
+      try {
+        if (_unread) next.addAll({...?await vault.read(), ...next});
+        ok = await vault.write(next);
+      } catch (_) {}
+      _vaultBusy = false;
+      if (_vaultOk != true) _vaultOk = ok;
+      if (!ok) {
+        log('⚠ Coffre de l’appareil indisponible : identifiants gardés dans la configuration de l’application');
+        return;
+      }
+      _safe = next;
+      if (!_disposed) _write();
+      await _protectBackups();
+    }());
+  }
+
+  /// Sauvegardes automatiques des versions précédentes : réécrites sans identifiants.
+  Future<void> _protectBackups() async {
+    try {
+      await for (final f in Directory('${_dir.path}/sauvegardes').list()) {
+        if (f is! File || !f.uri.pathSegments.last.startsWith('config-')) continue;
+        final d = Map<String, dynamic>.from(jsonDecode(await f.readAsString()) as Map);
+        final (text, secrets) = protectConfig(d);
+        // un compte absent du coffre reste dans sa sauvegarde
+        if (secrets.isEmpty || secrets.keys.any((k) => !_safe.containsKey(k))) continue;
+        await f.writeAsString(text);
+      }
+    } catch (_) {}
+  }
+
+  /// Texte sans identifiants (journal, messages d'erreur).
+  String _mask(String m) => hideSecrets(m, [
+        for (final x in (cfg['sources'] as List?) ?? const [])
+          if (x is Map) for (final (real, _) in secretsOf(Map<String, dynamic>.from(x))) (real, real.startsWith('/') ? '/•••/' : '•••'),
+      ]);
 
   // ------------------------------------------------------------ profils
   void selectProfile(String pid, {bool notify = true}) {
@@ -668,7 +751,7 @@ class AppState extends ChangeNotifier {
       src['updated_ts'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       save();
     } catch (e) {
-      error = 'Impossible de charger « ${src['name']} » : $e';
+      error = _mask('Impossible de charger « ${src['name']} » : $e');
       log('⚠ $error');
     } finally {
       if (currentSource?['id'] == sid) {
@@ -852,7 +935,7 @@ class AppState extends ChangeNotifier {
     final keep = {
       for (final e in src.entries)
         if (!link.contains(e.key) && !const ['id', 'name', 'file'].contains(e.key) &&
-            (!changed || const ['epg', 'epg_auto', 'updated_ts', 'device'].contains(e.key))) e.key: e.value,
+            (!changed || const ['epg', 'epg_auto', 'updated_ts', 'device', 'vault'].contains(e.key))) e.key: e.value,
       if (changed && src['type'] == 'jellyfin') 'old_token': src['token'],
     };
     src
@@ -861,6 +944,13 @@ class AppState extends ChangeNotifier {
       ..addAll(keep)
       ..['id'] = id;
     final after = secretsOf(src);
+    if (keep.remove('vault') == true) {
+      // identifiants perdus par l'appareil et saisis à nouveau : les liens enregistrés les retrouvent
+      src.remove('vault');
+      for (final (real, mark) in after) {
+        _replaceInConfig(mark, real);
+      }
+    }
     if (before.length == after.length) {
       for (final (i, x) in before.indexed) {
         if (x.$1 != after[i].$1) _replaceInConfig(x.$1, after[i].$1);
@@ -1518,6 +1608,7 @@ class AppState extends ChangeNotifier {
   Prof get prof => effectiveProfile(pset, cfg, hwTier);
 
   void log(String m) {
+    m = _mask(m);
     final n = DateTime.now();
     String two(int x) => x.toString().padLeft(2, '0');
     final line = '${two(n.day)}/${two(n.month)} ${two(n.hour)}:${two(n.minute)}:${two(n.second)}  $m';
@@ -1633,7 +1724,7 @@ class AppState extends ChangeNotifier {
       final name = 'config-${n.year}${n.month.toString().padLeft(2, '0')}${n.day.toString().padLeft(2, '0')}.json';
       final f = File('${d.path}/$name');
       if (await f.exists()) return;
-      await f.writeAsString(jsonEncode(backupData()));
+      await f.writeAsString(_vaultOk == true ? protectConfig(backupData()).$1 : jsonEncode(backupData()));
       final olds = (await d.list().where((e) => e.path.endsWith('.json')).toList())..sort((a, b) => a.path.compareTo(b.path));
       for (final o in olds.take(max(0, olds.length - 7))) {
         await o.delete();
@@ -1654,6 +1745,7 @@ class AppState extends ChangeNotifier {
     if (data['sources'] is! List || data['profiles'] is! List) {
       throw const FormatException("ce fichier n'est pas une sauvegarde d'IPTV Player");
     }
+    data = revealConfig(jsonEncode(data), _safe); // sauvegarde automatique : identifiants repris du coffre
     final keepAdmin = cfg['admin'];
     final keepStats = cfg['stream_stats'];
     cfg = {for (final e in data.entries) if (!e.key.startsWith('_')) e.key: e.value};
