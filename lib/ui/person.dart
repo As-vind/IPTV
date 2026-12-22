@@ -135,7 +135,7 @@ class _PersonScreenState extends State<PersonScreen> {
                 child: Column(crossAxisAlignment: wide ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
                   Text('ACTEUR · ACTRICE', style: TextStyle(color: kAccent, fontWeight: FontWeight.w900, letterSpacing: 2, fontSize: 12)),
                   const SizedBox(height: 4),
-                  Text('${m?['name'] ?? widget.name}', style: TextStyle(fontSize: wide ? 34 : 26, fontWeight: FontWeight.w900)),
+                  Text('${m?['name'] ?? widget.name}', style: TextStyle(fontSize: wide ? (kQuiet ? 46 : 34) : 26, fontWeight: kQuiet ? FontWeight.w300 : FontWeight.w900)),
                   if (bits.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(bits.join('   ·   '), style: TextStyle(color: kMuted))),
                   const SizedBox(height: 10),
                   if (_loading) Text('Connexion à TMDB…', style: TextStyle(color: kMuted)),

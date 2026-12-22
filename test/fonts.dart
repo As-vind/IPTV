@@ -15,4 +15,9 @@ Future<void> loadFonts() async {
   final icons = FontLoader('MaterialIcons')
     ..addFont(Future.value(ByteData.sublistView(File('${d.path}/MaterialIcons-Regular.otf').readAsBytesSync())));
   await icons.load();
+  final jost = FontLoader('Jost');
+  for (final w in [300, 400, 500, 600]) {
+    jost.addFont(Future.value(ByteData.sublistView(File('assets/fonts/Jost-$w.ttf').readAsBytesSync())));
+  }
+  await jost.load();
 }

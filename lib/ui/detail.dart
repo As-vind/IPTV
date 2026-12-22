@@ -156,7 +156,7 @@ class _DetailScreenState extends State<DetailScreen> {
     final info = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Text(_series ? 'SÉRIE' : 'FILM', style: TextStyle(color: kAccent, fontWeight: FontWeight.w900, letterSpacing: 2, fontSize: 12)),
       const SizedBox(height: 4),
-      Text(_title, style: TextStyle(fontSize: wide ? 36 : 26, fontWeight: FontWeight.w900, color: Colors.white, height: 1.1)),
+      Text(_title, style: TextStyle(fontSize: wide ? (kQuiet ? 46 : 36) : (kQuiet ? 32 : 26), fontWeight: kQuiet ? FontWeight.w300 : FontWeight.w900, color: Colors.white, height: 1.1)),
       if ('${m?['tagline'] ?? ''}'.isNotEmpty)
         Padding(padding: const EdgeInsets.only(top: 6),
             child: Text('« ${m!['tagline']} »', style: const TextStyle(fontStyle: FontStyle.italic, color: Color(0xFFC9CBD6)))),
@@ -231,6 +231,7 @@ class _DetailScreenState extends State<DetailScreen> {
       ]),
     ]);
 
+    final shade = kQuiet ? Pal.gallery.bg : const Color(0xFF0E1016);
     final header = Stack(children: [
       Positioned.fill(
         child: backdrop.isNotEmpty
@@ -242,7 +243,7 @@ class _DetailScreenState extends State<DetailScreen> {
       Positioned.fill(
         child: DecoratedBox(
           decoration: BoxDecoration(
-            gradient: LinearGradient(colors: [kBg, Color(0xCC0E1016), Color(0x220E1016)], stops: [0, .5, 1]),
+            gradient: LinearGradient(colors: [kBg, shade.withValues(alpha: .8), shade.withValues(alpha: .13)], stops: [0, .5, 1]),
           ),
         ),
       ),
@@ -250,7 +251,7 @@ class _DetailScreenState extends State<DetailScreen> {
         child: DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                colors: [Color(0x880E1016), Color(0x000E1016), kBg], stops: [0, .35, 1]),
+                colors: [shade.withValues(alpha: .53), shade.withValues(alpha: 0), kBg], stops: [0, .35, 1]),
           ),
         ),
       ),
@@ -258,7 +259,7 @@ class _DetailScreenState extends State<DetailScreen> {
         padding: EdgeInsets.fromLTRB(pad, wide ? 90 : 80, pad, 12),
         child: wide
             ? Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                SizedBox(width: 220, height: 330, child: NetImg(poster, fallbackText: _title, radius: 14, cacheWidth: 500)),
+                SizedBox(width: 220, height: 330, child: NetImg(poster, fallbackText: _title, radius: kRound(14), cacheWidth: 500)),
                 const SizedBox(width: 30),
                 Expanded(child: info),
               ])
@@ -275,7 +276,7 @@ class _DetailScreenState extends State<DetailScreen> {
         if (_series && seasons.isNotEmpty) ...[
           Padding(
             padding: EdgeInsets.fromLTRB(pad, 22, pad, 10),
-            child: const Text('Épisodes', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            child: Text('Épisodes', style: TextStyle(fontSize: 20, fontWeight: titleWeight())),
           ),
           SizedBox(
             height: 44,

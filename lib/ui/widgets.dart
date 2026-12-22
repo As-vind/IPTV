@@ -252,7 +252,8 @@ class _NavButtonState extends State<NavButton> {
   @override
   Widget build(BuildContext context) {
     final side = _focus ? BorderSide(color: kFocus, width: 2.5) : widget.side;
-    final ShapeBorder shape = widget.circle ? CircleBorder(side: side) : StadiumBorder(side: side);
+    final ShapeBorder shape = widget.circle ? CircleBorder(side: side)
+        : kQuiet ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(3), side: side) : StadiumBorder(side: side);
     final btn = AnimatedScale(
       scale: _focus ? 1.06 : 1,
       duration: const Duration(milliseconds: 120),
@@ -261,7 +262,7 @@ class _NavButtonState extends State<NavButton> {
         shape: shape,
         child: InkWell(
           autofocus: widget.autofocus,
-          customBorder: widget.circle ? const CircleBorder() : const StadiumBorder(),
+          customBorder: shape,
           focusColor: Colors.transparent,
           onFocusChange: (f) => setState(() => _focus = f),
           onTap: widget.onTap,
@@ -585,7 +586,7 @@ class Section extends StatelessWidget {
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       Flexible(
                         child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 19 * uiScale(context), fontWeight: FontWeight.w700, color: kInk)),
+                            style: TextStyle(fontSize: (kQuiet ? 21 : 19) * uiScale(context), fontWeight: titleWeight(FontWeight.w700), color: kInk)),
                       ),
                       if (onMore != null) Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.chevron_right, color: kAccent)),
                     ]),

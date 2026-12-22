@@ -750,7 +750,7 @@ class _SourcesManager extends StatelessWidget {
                       src['type'] == 'xtream'
                           ? 'Compte Xtream · ${src['server']} · ${src['user']}'
                           : src['type'] == 'jellyfin' ? 'Serveur Jellyfin · ${src['server']} · ${src['user']}'
-                          : src['file'] != null ? 'Fichier M3U · ${src['file']}' : 'Lien M3U · ${src['url']}',
+                          : src['file'] != null ? 'Fichier M3U · ${src['file']}' : 'Lien M3U · ${Uri.tryParse('${src['url']}')?.host ?? ''}',
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted, fontSize: 12.5)),
                   const SizedBox(height: 8),
                   Wrap(spacing: 8, runSpacing: 8, children: [

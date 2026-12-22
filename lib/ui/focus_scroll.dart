@@ -181,7 +181,7 @@ class SmoothTraversalPolicy extends ReadingOrderTraversalPolicy {
     if (scope == null) return super.inDirection(currentNode, direction);
     final node = scope.focusedChild ?? (currentNode is FocusScopeNode ? null : currentNode);
     // sélection perdue (contenu remplacé) : la flèche la retrouve au lieu de repartir du menu
-    if (node == null || node.context == null) {
+    if (node == null || !(node.context?.mounted ?? false)) {
       return FocusKeeper.restore(scope) || super.inDirection(currentNode, direction);
     }
     return _move(scope, node, direction, 0);
@@ -293,7 +293,11 @@ class SmoothTraversalPolicy extends ReadingOrderTraversalPolicy {
     return (null, null);
   }
 
-  static double _dx(_Spot s, Rect here) => (s.rect.center.dx - here.center.dx).abs();
+  /// Écart entre deux cases. Depuis une case bien plus large (grande image), on vise son bord gauche : on arrive
+  /// au début de la rangée suivante et non en son milieu.
+  static double _dx(_Spot s, Rect here) => here.width > s.rect.width * 3
+      ? (s.rect.left - here.left).abs()
+      : (s.rect.center.dx - here.center.dx).abs();
 
   /// Case où entrer dans une rangée : celle quittée la dernière fois, sinon la plus proche à l'aplomb.
   _Spot _enter(FocusScopeNode scope, _Board board, List<_Spot> row, _Spot cur, Element? section) {
@@ -635,7 +639,7 @@ class _FocusKeeperState extends State<FocusKeeper> {
   bool _restore(FocusScopeNode scope) {
     if (!identical(scope, _scope)) return false;
     final old = _node;
-    if (old != null && old.context != null && old.canRequestFocus && screenRect(old.context!.findRenderObject()) != null) {
+    if (old != null && (old.context?.mounted ?? false) && old.canRequestFocus && screenRect(old.context!.findRenderObject()) != null) {
       old.requestFocus();
       return true;
     }

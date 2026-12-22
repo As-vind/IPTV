@@ -36,6 +36,18 @@ flutter:
     - assets/logo_light.png
     - assets/admin.html
     - assets/wallpapers/
+  # Jost (licence libre SIL OFL, assets/fonts/OFL-Jost.txt) : interface « Galerie »
+  fonts:
+    - family: Jost
+      fonts:
+        - asset: assets/fonts/Jost-300.ttf
+          weight: 300
+        - asset: assets/fonts/Jost-400.ttf
+          weight: 400
+        - asset: assets/fonts/Jost-500.ttf
+          weight: 500
+        - asset: assets/fonts/Jost-600.ttf
+          weight: 600
 
 flutter_launcher_icons:
   android: true

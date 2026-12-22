@@ -447,6 +447,7 @@ const List<Setting> kSettings = [
     ('mosaic', 'Mosaïque (grille d\'affiches et fiche à droite)'),
     ('immersive', 'Plein écran (grande image et affiches en bas)'),
     ('magazine', 'Magazine (clair, façon journal)'),
+    ('gallery', 'Galerie (sobre, les œuvres au mur)'),
   ]),
   Setting('Affichage', 'ui_theme', 'Thème', 'choice', 'dark', choices: [
     ('dark', 'Sombre'),

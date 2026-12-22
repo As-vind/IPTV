@@ -1136,6 +1136,27 @@ class AppState extends ChangeNotifier {
   List<Item> topRated(String kind) => _memo('top|$kind',
       () => _mix(_iptv.top[kind] ?? _iptv.byKind[kind] ?? const [], _local.top[kind] ?? const [], _rate));
 
+  /// « Pour vous » : les mieux notés des genres de Ma liste et des titres déjà commencés, sans ceux déjà vus.
+  /// Vide tant qu'il n'y a ni favori ni lecture.
+  List<Item> recommended(String kind, [int n = 30]) => _memo('reco|${profile?['id']}|$kind|${favorites.length}|${progress.length}|$n', () {
+        final known = <String>{...favorites, ...progress.keys};
+        for (final v in progress.values) {
+          final ser = v is Map ? v['series'] : null;
+          if (ser is Map) known.add('${ser['url']}');
+        }
+        final weight = <String, int>{};
+        for (final url in known) {
+          final it = byUrl[url];
+          if (it == null || it.kind != kind) continue;
+          for (final g in shownGroups(it)) {
+            weight[g] = (weight[g] ?? 0) + 1;
+          }
+        }
+        final best = (weight.keys.toList()..sort((a, b) => weight[b]!.compareTo(weight[a]!))).take(4).toSet();
+        if (best.isEmpty) return const <Item>[];
+        return topRated(kind).where((i) => !known.contains(i.url) && shownGroups(i).any(best.contains)).take(n).toList();
+      });
+
   /// Titres d'une catégorie (genre), dans l'ordre du fournisseur (ne pas modifier la liste renvoyée).
   List<Item> inGroup(String kind, String group, {bool local = false}) => _memo('group|$kind|$group|$local', () {
         if (local) return _local.groups[kind]?[group] ?? const <Item>[];

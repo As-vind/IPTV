@@ -117,6 +117,18 @@ String labelOf(Element root) {
   return r ?? '?';
 }
 
+/// Tous les textes d'une case.
+Set<String> labelsOf(Element root) {
+  final out = <String>{};
+  void visit(Element e) {
+    if (e.widget case Text(:final String data)) out.add(data);
+    e.visitChildren(visit);
+  }
+
+  root.visitChildren(visit);
+  return out;
+}
+
 /// Rangée où se trouve la sélection : son identifiant, vide si la case n'est pas dans une rangée.
 String sectionId([FocusNode? n]) {
   var id = '';

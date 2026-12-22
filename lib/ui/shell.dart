@@ -8,6 +8,7 @@ import '../core/channels.dart' show kSettingByKey;
 import 'browse.dart';
 import 'downloads_view.dart';
 import 'focus_scroll.dart';
+import 'gallery.dart';
 import 'layout.dart';
 import 'octo.dart';
 import 'pages.dart';
@@ -169,7 +170,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
     }
   }
 
-  /// Les quatre interfaces, sans passer par les Paramètres.
+  /// Les cinq interfaces, sans passer par les Paramètres.
   Future<void> _pickStyle(AppState s) async {
     final cur = uiStyleOf(s).name;
     final v = await showDialog<String>(
@@ -270,6 +271,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
           ),
           Expanded(
             child: Stack(children: [
+              if (style == UiStyle.gallery) Positioned.fill(child: GalleryWall(room: _root, child: const SizedBox())),
               Positioned.fill(child: stack),
               topIcons,
               if (s.loading)
@@ -282,6 +284,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
     } else if (phone) {
       body = Scaffold(
         body: Stack(children: [
+          if (style == UiStyle.gallery) Positioned.fill(child: GalleryWall(room: _root, child: const SizedBox())),
           stack,
           topIcons,
           if (s.loading)
@@ -341,6 +344,13 @@ class _ShellState extends State<Shell> implements RootNavigator {
               FocusZone(child: MagazineHeader(entries: entries, current: _root, onGo: go, profile: profile)),
               Expanded(child: content),
             ]),
+          UiStyle.gallery => GalleryWall(
+              room: _root,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                FocusZone(child: GalleryNav(entries: entries, current: _root, onGo: go, profile: profile)),
+                Expanded(child: content),
+              ]),
+            ),
           _ => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               FocusZone(child: MosaicTopBar(entries: entries, current: _root, onGo: go, profile: profile)),
               Expanded(child: content),
@@ -371,7 +381,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) go('home');
       },
-      child: RootNav(nav: this, child: UiK(k: k, phone: phone, child: body)),
+      child: RootNav(nav: this, child: UiK(k: k, phone: phone, inset: style == UiStyle.gallery ? galleryInset(size.width) : null, child: body)),
     );
   }
 
