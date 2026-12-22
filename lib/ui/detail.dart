@@ -202,6 +202,12 @@ class _DetailScreenState extends State<DetailScreen> {
         ),
         if (showRestart)
           OutlinedButton.icon(onPressed: () => _play(s, restart: true), icon: const Icon(Icons.replay), label: const Text('Depuis le début')),
+        for (final other in s.alternates(widget.item).take(3))
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => DetailScreen(item: other))),
+            icon: Icon(s.isLocal(other) ? Icons.home_work_outlined : Icons.live_tv_outlined),
+            label: Text('Aussi sur ${s.isLocal(other) ? s.sourceName(other) : prettyGroup(other.group)}'),
+          ),
         if ('${m?['trailer'] ?? ''}'.isNotEmpty)
           OutlinedButton.icon(
             onPressed: () => launchUrl(Uri.parse('${m!['trailer']}'), mode: LaunchMode.externalApplication),

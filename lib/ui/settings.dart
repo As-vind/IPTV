@@ -37,19 +37,7 @@ Future<void> showSourceDialog(BuildContext context,
       if (context.mounted) toast(context, 'Nouvelle source « ${src['name']} » ajoutée — « ${edit['name']} » est conservée.');
       return;
     }
-    final keep = {for (final k in ['epg', 'epg_auto', 'updated_ts']) if (edit.containsKey(k)) k: edit[k]};
-    final changedLink = ['type', 'url', 'server', 'user', 'password', 'live_ext'].any((k) => '${edit[k]}' != '${src[k]}');
-    edit
-      ..clear()
-      ..addAll(src)
-      ..addAll(keep)
-      ..['id'] = id;
-    s.save();
-    if (changedLink || s.currentSource?['id'] == id) {
-      unawaited(s.setSource(id, force: changedLink));
-    } else {
-      s.touch();
-    }
+    s.updateSource(edit, src);
     if (context.mounted) toast(context, 'Source « ${edit['name']} » modifiée.');
     return;
   }
@@ -761,6 +749,7 @@ class _SourcesManager extends StatelessWidget {
                   Text(
                       src['type'] == 'xtream'
                           ? 'Compte Xtream · ${src['server']} · ${src['user']}'
+                          : src['type'] == 'jellyfin' ? 'Serveur Jellyfin · ${src['server']} · ${src['user']}'
                           : src['file'] != null ? 'Fichier M3U · ${src['file']}' : 'Lien M3U · ${src['url']}',
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted, fontSize: 12.5)),
                   const SizedBox(height: 8),

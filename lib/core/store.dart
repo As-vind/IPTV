@@ -15,6 +15,7 @@ import 'channels.dart';
 import 'countries.dart';
 import 'downloads.dart';
 import 'imgcache.dart';
+import 'jellyfin.dart';
 import 'library.dart';
 import 'meta.dart';
 import 'models.dart';
@@ -197,8 +198,8 @@ class AppState extends ChangeNotifier {
     ramMb = hw.$2;
     hwTier = hw.$3;
     if ((cfg['profiles'] as List?)?.isNotEmpty != true) {
-      cfg['profiles'] = [
-        {'id': 'p1', 'name': 'Principal', 'color': kAvatarColors[0], 'emoji': '🦤', 'kids': false, 'pin': ''}
+      cfg['profiles'] = <dynamic>[
+        <String, dynamic>{'id': 'p1', 'name': 'Principal', 'color': kAvatarColors[0], 'emoji': '🦤', 'kids': false, 'pin': ''}
       ];
     }
     for (final p in profiles) {
@@ -246,6 +247,90 @@ class AppState extends ChangeNotifier {
   List<Item> localRecent(String kind, int n) =>
       (_local.newest[kind] ?? _local.recent[kind] ?? const <Item>[]).take(n).toList();
 
+  static String _jfId(Item it) => (it.kind == 'series' ? it.seriesId : it.streamId).replaceFirst('jf:', '');
+
+  /// Source d'un titre : son serveur Jellyfin, ou la liste IPTV choisie.
+  Map<String, dynamic>? sourceOf(Item it) => isLocal(it) ? _jfSource(it.tvgId) : currentSource;
+  Map<String, dynamic>? _jfSource(String id) => localSources.where((x) => x['id'] == id).firstOrNull ?? localSources.firstOrNull;
+
+  /// « Jellyfin · Salon » ou le nom de la liste IPTV.
+  String sourceName(Item it) => isLocal(it) ? 'Jellyfin · ${sourceOf(it)?['name'] ?? ''}' : '${currentSource?['name'] ?? 'IPTV'}';
+
+  // ------------------------------------------------------------ favoris et reprise partagés avec Jellyfin
+  /// Le compte Jellyfin est celui du premier profil : les autres profils gardent leurs propres favoris et reprises.
+  bool get _jfShared => profile != null && profile!['id'] == profiles.first['id'] && pset['jf_sync'] != false;
+
+  void _jfSend(Map<String, dynamic>? src, Future<void> Function(JellyfinClient c) task) {
+    if (src == null || !_jfShared || '${src['token'] ?? ''}'.isEmpty) return;
+    unawaited(task(JellyfinClient.of(src)).catchError((Object e) => log('Jellyfin « ${src['name']} » : synchronisation remise à plus tard ($e)')));
+  }
+
+  /// Reprend du serveur les favoris et les titres commencés sur un autre appareil.
+  Future<void> _pullUserData(Map<String, dynamic> src) async {
+    if (!_jfShared || _local.partial) return;
+    final cl = JellyfinClient.of(src);
+    final (favs, resume) = await cl.userData();
+    if (cl.token != src['token']) {
+      // jeton expiré, renouvelé : les liens suivent
+      _replaceInConfig('api_key=${src['token']}', 'api_key=${cl.token}');
+      src['token'] = cl.token;
+      await _openLocal();
+    }
+    if (!_jfShared) return;
+    final mine = {for (final it in _local.items) if (it.tvgId == src['id']) _jfId(it): it};
+    final known = {for (final x in (src['favs'] as List?) ?? const []) '$x'};
+    for (final id in favs.difference(known)) {
+      final it = mine[id];
+      if (it != null) favorites.add(it.url);
+    }
+    for (final id in known.difference(favs)) {
+      favorites.remove(mine[id]?.url); // retiré sur un autre appareil
+    }
+    if (src['favs'] == null) {
+      // première fois : les favoris choisis ici sont envoyés au serveur
+      for (final u in favorites) {
+        final it = byUrl[u];
+        if (it != null && isLocal(it) && it.tvgId == src['id'] && !favs.contains(_jfId(it))) {
+          _jfSend(src, (c) => c.setFavorite(_jfId(it), true));
+        }
+      }
+    }
+    src['favs'] = favs.where(mine.containsKey).toList();
+    for (final r in resume) {
+      final it = mine[r.seriesId.isEmpty ? r.id : r.seriesId];
+      if (it == null || r.position <= 0 || r.length <= 0) continue;
+      PlayItem? play;
+      if (it.kind == 'movie') {
+        play = PlayItem.of(it);
+      } else {
+        for (final e in (it.episodes ?? const <String, List<Ep>>{}).entries) {
+          for (final ep in e.value) {
+            if (jellyfinIdOf(ep.url) != r.id) continue;
+            final s = int.tryParse(e.key) ?? 1;
+            play = PlayItem(
+                name: '${it.title} — S${'$s'.padLeft(2, '0')}E${'${ep.number}'.padLeft(2, '0')}  ${ep.name}',
+                url: ep.url, kind: 'episode', logo: it.logo,
+                series: {'url': it.url, 'name': it.title, 'logo': it.logo, 'season': s, 'num': ep.number, 'ep_name': ep.name});
+          }
+        }
+      }
+      if (play == null) continue;
+      final here = progress[play.url];
+      if (here is Map && ((here['t'] as num?) ?? 0) >= r.at) continue; // plus récent ici
+      _putProgress(play, r.position, r.length, at: r.at);
+    }
+    save();
+    notifyListeners();
+  }
+
+  /// Début et fin de lecture d'un titre Jellyfin, signalés au serveur (position reprise sur les autres appareils).
+  void reportPlayback(PlayItem it, int posMs, String event, {bool paused = false}) {
+    final id = jellyfinIdOf(it.url);
+    if (id.isEmpty) return;
+    final src = localSources.where((x) => it.url.contains('api_key=${x['token']}')).firstOrNull;
+    _jfSend(src, (c) => c.report(id, posMs, event, paused: paused));
+  }
+
   LoadJob _localJob() {
     final srcs = localSources;
     return LoadJob('${_dir.path}/cache/jellyfin',
@@ -292,15 +377,16 @@ class AppState extends ChangeNotifier {
                 'src': Map<String, dynamic>.from(src), 'job': LoadJob(_base(sid), const LibOptions()),
                 'oldFp': _cached(sid) ? '${src['fp'] ?? ''}' : '',
               });
-              final before = '${src['token'] ?? ''}', after = '${res.patch['token'] ?? ''}';
+              final before = '${src['token'] ?? src['old_token'] ?? ''}', after = '${res.patch['token'] ?? ''}';
               res.patch.forEach((k, v) => src[k] = v);
-              if (before.isNotEmpty && after.isNotEmpty && before != after) _replaceInConfig(before, after);
+              if (before.isNotEmpty && after.isNotEmpty && before != after) _replaceInConfig('api_key=$before', 'api_key=$after');
               if (src['fp'] != res.fp || before != after) changed = true;
               src['fp'] = res.fp;
               src['updated_ts'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+              src.remove('old_token');
               localDown.remove(sid);
               save();
-              log('Jellyfin « ${src['name']} » : ${res.count} films et séries');
+              log('Jellyfin « ${src['name']} » : ${res.info.isEmpty ? 'aucun changement' : '${res.count} films et séries'}');
             } catch (e) {
               localDown.add(sid);
               log('⚠ Jellyfin « ${src['name']} » injoignable : $e');
@@ -314,19 +400,37 @@ class AppState extends ChangeNotifier {
       localLoading = false;
       notifyListeners();
     }
+    await _syncUserData();
+  }
+
+  Future<void> _syncUserData() async {
+    final down = {...localDown};
+    await Future.wait([
+      for (final src in localSources)
+        if (_cached('${src['id']}'))
+          () async {
+            try {
+              await _pullUserData(src);
+              localDown.remove('${src['id']}');
+            } catch (e) {
+              localDown.add('${src['id']}');
+              log('Jellyfin « ${src['name']} » ne répond pas : ses titres enregistrés restent affichés');
+            }
+          }(),
+    ]);
+    if (!setEquals(down, localDown)) {
+      _install(); // l'autre source passe devant pour les titres en double
+      notifyListeners();
+    }
   }
 
   /// Remplace un identifiant périmé partout dans la configuration (favoris, reprises : leurs liens le contiennent).
   void _replaceInConfig(String old, String now) {
-    final stats0 = stats.d;
-    cfg['stream_stats'] = null;
+    // les fiches des sources et les mesures gardent leurs objets : d'autres tâches les utilisent
+    final keep = {for (final k in const ['sources', 'stream_stats']) k: cfg.remove(k)};
     if (profile != null) pdata['favorites'] = favorites.toList();
-    cfg = Map<String, dynamic>.from(jsonDecode(jsonEncode(cfg).replaceAll(old, now)) as Map);
-    cfg['stream_stats'] = stats0;
+    cfg = {...Map<String, dynamic>.from(jsonDecode(jsonEncode(cfg).replaceAll(old, now)) as Map), ...keep};
     if (profile != null) favorites = {for (final u in (pdata['favorites'] as List?) ?? const []) '$u'};
-    if (currentSource != null) {
-      currentSource = sources.where((x) => x['id'] == currentSource!['id']).firstOrNull;
-    }
   }
 
   bool get askProfileAtStart => profiles.length > 1;
@@ -590,10 +694,28 @@ class AppState extends ChangeNotifier {
       DateTime.now().millisecondsSinceEpoch ~/ 1000 - ((src['updated_ts'] as num?)?.toInt() ?? 0);
 
   /// Actualisation demandée à la main : la liste IPTV et tous les serveurs Jellyfin.
-  Future<void> refreshAll() => Future.wait([
-        if (currentSource != null) setSource('${currentSource!['id']}', force: true),
-        if (localSources.isNotEmpty) loadLocal(force: true),
-      ]);
+  Future<void> refreshAll() async {
+    DiskImage.retryAll();
+    await Future.wait([
+      if (currentSource != null) setSource('${currentSource!['id']}', force: true),
+      if (localSources.isNotEmpty) loadLocal(force: true),
+    ]);
+  }
+
+  /// Affiches des premières pages téléchargées d'avance, quand la connexion est libre.
+  Future<void> _warmImages() async {
+    if (_disposed) return;
+    final urls = [
+      for (final k in const ['movie', 'series']) ...[
+        for (final i in recent(k, 60)) i.logo,
+        for (final i in topRated(k).take(20)) i.logo,
+        for (final c in categories(k, limit: 5)) for (final i in inGroup(k, c.group).take(20)) i.logo,
+      ],
+      for (final i in trendingChannels(24)) i.logo,
+    ];
+    final n = await DiskImage.prefetch(urls, parallel: 3, max: 400);
+    if (n > 0) log('$n affiches préparées pour les premières pages');
+  }
 
   Timer? _syncT;
 
@@ -603,6 +725,7 @@ class AppState extends ChangeNotifier {
       _syncT = Timer(const Duration(seconds: 60), _startSync);
       return;
     }
+    unawaited(_warmImages());
     _autoRefresh('après l’ouverture');
   }
 
@@ -611,12 +734,10 @@ class AppState extends ChangeNotifier {
     if (h <= 0 || playing) return false;
     var any = false;
     if (!localLoading) {
-      for (final src in localSources) {
-        if (_age(src) > h * 3600) {
-          unawaited(loadLocal(only: '${src['id']}', force: true));
-          any = true;
-          break;
-        }
+      // Jellyfin : une petite question suffit à savoir si la médiathèque a changé, donc vérifiée chaque heure
+      if (localSources.any((x) => _age(x) > 3600)) {
+        unawaited(loadLocal(force: true));
+        any = true;
       }
     }
     final src = currentSource;
@@ -720,6 +841,37 @@ class AppState extends ChangeNotifier {
     sources.add(Map<String, dynamic>.of(src));
     save();
     setSource(src['id'] as String, force: true);
+  }
+
+  /// Fiche d'une source modifiée. Identifiants changés : les liens déjà enregistrés (favoris, reprises) suivent.
+  void updateSource(Map<String, dynamic> src, Map<String, dynamic> next) {
+    const link = ['type', 'url', 'server', 'user', 'password', 'live_ext'];
+    final id = '${src['id']}';
+    final changed = link.any((k) => '${src[k]}' != '${next[k]}');
+    final before = secretsOf(src);
+    final keep = {
+      for (final e in src.entries)
+        if (!link.contains(e.key) && !const ['id', 'name', 'file'].contains(e.key) &&
+            (!changed || const ['epg', 'epg_auto', 'updated_ts', 'device'].contains(e.key))) e.key: e.value,
+      if (changed && src['type'] == 'jellyfin') 'old_token': src['token'],
+    };
+    src
+      ..clear()
+      ..addAll(next)
+      ..addAll(keep)
+      ..['id'] = id;
+    final after = secretsOf(src);
+    if (before.length == after.length) {
+      for (final (i, x) in before.indexed) {
+        if (x.$1 != after[i].$1) _replaceInConfig(x.$1, after[i].$1);
+      }
+    }
+    save();
+    if (changed || currentSource?['id'] == id) {
+      unawaited(setSource(id, force: changed));
+    } else {
+      notifyListeners();
+    }
   }
 
   /// Vrai si [sid] est un serveur Jellyfin (bibliothèque locale).
@@ -1019,6 +1171,14 @@ class AppState extends ChangeNotifier {
       final k = it == null ? null : stableKey(it);
       if (k != null) (cfg['fav_keys'] as Map)[url] = k;
     }
+    final local = byUrl[url];
+    if (local != null && isLocal(local)) {
+      final src = sourceOf(local), on = favorites.contains(url), id = _jfId(local);
+      if (src != null) {
+        src['favs'] = {for (final x in (src['favs'] as List?) ?? const []) if ('$x' != id) '$x', if (on) id}.toList();
+        _jfSend(src, (c) => c.setFavorite(id, on));
+      }
+    }
     save();
     notifyListeners();
   }
@@ -1038,9 +1198,13 @@ class AppState extends ChangeNotifier {
 
   void saveProgress(PlayItem it, int pos, int len) {
     if (it.kind == 'live' || len <= 0) return;
-    final done = pos / len >= 0.95;
+    _putProgress(it, pos, len);
+    save();
+  }
+
+  void _putProgress(PlayItem it, int pos, int len, {int? at}) {
     progress[it.url] = {
-      'pos': pos, 'len': len, 't': DateTime.now().millisecondsSinceEpoch, 'done': done,
+      'pos': pos, 'len': len, 't': at ?? DateTime.now().millisecondsSinceEpoch, 'done': pos / len >= 0.95,
       'src': currentSource?['id'], 'item': it.toJson(),
       if (it.series != null) 'series': it.series,
     };
@@ -1051,7 +1215,6 @@ class AppState extends ChangeNotifier {
         progress.remove(x.key);
       }
     }
-    save();
   }
 
   Map<String, dynamic>? progressOf(String url) {
@@ -1067,7 +1230,8 @@ class AppState extends ChangeNotifier {
       ..sort((a, b) => ((b.value as Map)['t'] as num).compareTo((a.value as Map)['t'] as num));
     for (final e in entries) {
       final v = e.value as Map;
-      if (v['src'] != src || v['done'] == true || ((v['len'] as num?) ?? 0) <= 0) continue;
+      // les titres Jellyfin se reprennent quelle que soit la liste IPTV choisie
+      if ((v['src'] != src && !(jellyfinIsDirect(e.key) && localSources.isNotEmpty)) || v['done'] == true || ((v['len'] as num?) ?? 0) <= 0) continue;
       final it = PlayItem.fromJson(Map<String, dynamic>.from(v['item'] as Map));
       final s = v['series'] is Map ? Map<String, dynamic>.from(v['series'] as Map) : null;
       final frac = (v['pos'] as num) / (v['len'] as num);
@@ -1097,7 +1261,7 @@ class AppState extends ChangeNotifier {
   // ------------------------------------------------------------ fiches
   File _metaFile(String key) => File('${_dir.path}/meta/${fnv(key)}.json');
 
-  String _metaKey(Item item) => 'v3|${item.kind}|${currentSource?['id']}|${item.url}|$lang|${tmdbKey.isNotEmpty}';
+  String _metaKey(Item item) => 'v3|${item.kind}|${isLocal(item) ? 'jf4' : currentSource?['id']}|${isLocal(item) ? _jfId(item) : item.url}|$lang|${tmdbKey.isNotEmpty}';
 
   /// Fiche déjà en mémoire (affichage immédiat, sans attendre).
   Map<String, dynamic>? metaNow(Item item) => _metaMem[_metaKey(item)];
@@ -1115,13 +1279,13 @@ class AppState extends ChangeNotifier {
     }
     _metaRunning++;
     try {
-      final src = isLocal(item) ? null : currentSource; // fiche d'un élément Jellyfin : pas de requête au serveur IPTV
+      final src = isLocal(item) ? sourceOf(item) : currentSource; // chaque fiche est demandée à son propre serveur
       return await (item.kind == 'series'
           ? seriesMeta(src, item, tmdbKey, lang)
           : movieMeta(src, item, tmdbKey, lang)).timeout(const Duration(seconds: 25));
     } finally {
       _metaRunning--;
-      if (_metaQueue.isNotEmpty) _metaQueue.removeAt(0).complete();
+      if (_metaQueue.isNotEmpty) _metaQueue.removeLast().complete(); // la dernière demandée est celle à l'écran
     }
   }
 
@@ -1427,6 +1591,7 @@ class AppState extends ChangeNotifier {
   Future<void> maintenanceTick() async {
     final now = DateTime.now();
     if (pset['auto_backup'] != false) await autoBackup();
+    unawaited(DiskImage.touchSeen());
     if (now.difference(_lastClean).inHours >= 24) unawaited(cleanNow());
     if (autoCacheRelax(cfg)) log('Profil AUTO : connexion stable, mémoire tampon ramenée à ${cfg['auto_live_cache']} s');
     save();
@@ -1437,7 +1602,12 @@ class AppState extends ChangeNotifier {
   bool get idle => DateTime.now().difference(lastInput) > const Duration(minutes: 3);
 
   /// Vrai pendant la lecture (pas d'actualisation automatique à ce moment-là).
-  bool playing = false;
+  bool get playing => _playing;
+  bool _playing = false;
+  set playing(bool v) {
+    _playing = v;
+    DiskImage.paused = v; // toute la connexion pour la vidéo
+  }
 
   /// Mesures du lecteur en cours (panneau Diagnostic et administration web).
   Map<String, dynamic> Function()? diag;
@@ -1448,6 +1618,7 @@ class AppState extends ChangeNotifier {
   Future<int> cleanNow() async {
     _lastClean = DateTime.now();
     final mb = (pset['cache_max_mb'] as num? ?? 500).toInt();
+    await DiskImage.touchSeen();
     final (n1, b1) = await cleanCache([Directory('${_dir.path}/meta'), Directory('${_dir.path}/images')], mb);
     final (n2, b2) = await cleanCache([Directory('${_dir.path}/epg'), Directory('${_dir.path}/tampon')], 300, maxAgeDays: 7);
     log('Nettoyage du cache : ${n1 + n2} fichiers, ${((b1 + b2) / 1048576).toStringAsFixed(1)} Mo libérés');

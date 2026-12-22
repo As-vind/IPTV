@@ -1,4 +1,6 @@
 // Coque principale façon OCTO+ : menu latéral (tablette, TV) repliable en barre flottante, barre du bas (téléphone).
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/store.dart';
@@ -137,6 +139,7 @@ class _ShellState extends State<Shell> implements RootNavigator {
         entry('switch', Icons.switch_account_outlined, 'Changer / gérer les profils'),
         const PopupMenuDivider(),
         entry('style', Icons.dashboard_customize_outlined, "Changer d'interface"),
+        if (s.sources.isNotEmpty) entry('refresh', Icons.refresh, 'Actualiser les listes'),
         entry('add', Icons.playlist_add, 'Ajouter une source'),
         entry('settings', Icons.settings_outlined, 'Paramètres'),
       ],
@@ -147,6 +150,9 @@ class _ShellState extends State<Shell> implements RootNavigator {
         s.logoutProfile();
       case 'style':
         await _pickStyle(s);
+      case 'refresh':
+        toast(context, 'Actualisation en arrière-plan : vous pouvez continuer.');
+        unawaited(s.refreshAll());
       case 'add':
         await showSourceDialog(context);
       case 'settings':

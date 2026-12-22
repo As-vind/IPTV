@@ -7,7 +7,6 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
 
 import 'core/desktop.dart';
 import 'core/net.dart';
@@ -46,7 +45,6 @@ Future<void> importPlaylistFiles(AppState state, List<String> paths) async {
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   await Desktop.init();
-  MediaKit.ensureInitialized();
   HttpOverrides.global = LaxHttpOverrides();
   final state = AppState();
   await state.init();

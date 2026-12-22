@@ -225,6 +225,7 @@ void main() {
 
   test('pochettes : préchargement dans le cache disque, sans doublon ni retéléchargement', () async {
     var hits = 0;
+    const png = [0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10, 0, 0, 0, 13];
     final srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     srv.listen((r) async {
       hits++;
@@ -232,7 +233,7 @@ void main() {
         await r.response.close();
         return;
       }
-      r.response.add([1, 2, 3]);
+      r.response.add(png);
       await r.response.close();
     });
     final dir = await Directory.systemTemp.createTemp('iptv_img');
@@ -243,7 +244,7 @@ void main() {
       DiskImage.dir = '${dir.path}/images';
       expect(await DiskImage.prefetch(['$b/a', '$b/a', '$b/b', '$b/vide', 'pas-http']), 2);
       expect(hits, 3);
-      expect(File('${dir.path}/images/${fnv('$b/a')}.img').readAsBytesSync(), [1, 2, 3]);
+      expect(File('${dir.path}/images/${fnv('$b/a')}.img').readAsBytesSync(), png);
       expect(await DiskImage.prefetch(['$b/a', '$b/b']), 0);
       expect(hits, 3);
       expect(const DiskImage('x'), const DiskImage('x'));

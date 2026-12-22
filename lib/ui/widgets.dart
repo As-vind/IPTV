@@ -1,14 +1,17 @@
 import 'dart:async';
+import 'dart:math' show min;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../core/imgcache.dart';
-
+import '../core/meta.dart' show hires;
 import '../core/models.dart';
-import '../core/net.dart';
+import '../core/net.dart' show kUserAgent;
 import '../core/store.dart';
 import '../core/text.dart';
 import 'focus_scroll.dart';
+import 'octo.dart' show MetaBuilder;
 import 'theme.dart';
 
 /// Image du réseau (ou du cache disque) décodée à la largeur voulue.
@@ -35,9 +38,9 @@ class NetImg extends StatefulWidget {
 }
 
 class _NetImgState extends State<NetImg> {
-  // Une pochette qui n'a pas pu être chargée (réseau saturé au démarrage…) est redemandée toute seule,
-  // au lieu de rester vide jusqu'au prochain lancement.
-  static const _retryAfter = [3, 10, 30, 90];
+  // Une image qui n'a pas pu être chargée (réseau saturé, serveur en panne…) est redemandée toute seule tant
+  // qu'elle est à l'écran, de moins en moins souvent.
+  static const _retryAfter = [3, 10, 30, 60, 120];
   int _try = 0;
   Timer? _timer;
 
@@ -58,28 +61,40 @@ class _NetImgState extends State<NetImg> {
   }
 
   void _failed(Object err) {
-    final permanent = err is HttpStatusError && err.code >= 400 && err.code < 500 && err.code != 408 && err.code != 429;
-    if (permanent || _timer != null || _try >= _retryAfter.length) return;
-    _timer = Timer(Duration(seconds: _retryAfter[_try]), () {
+    if (err is NoImage || _timer != null || _try > 40) return;
+    _timer = Timer(Duration(seconds: _retryAfter[min(_try, _retryAfter.length - 1)]), () {
       _timer = null;
       if (mounted) setState(() => _try++);
     });
   }
 
+  /// Emplacement en attendant l'image : le titre s'il y a la place, sinon ses initiales.
   Widget _ph() => Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(colors: [kPhA, kPhB], begin: Alignment.topLeft, end: Alignment.bottomRight),
         ),
         alignment: Alignment.center,
-        child: Text(widget.fallbackText.isEmpty ? '' : initials(widget.fallbackText),
-            style: TextStyle(color: kPhText, fontWeight: FontWeight.w800, fontSize: 20)),
+        child: widget.fallbackText.isEmpty
+            ? null
+            : LayoutBuilder(builder: (_, c) {
+                final long = !widget.circle && c.maxWidth >= 80 && c.maxHeight >= 90;
+                return Padding(
+                  padding: EdgeInsets.all(long ? 10 : 0),
+                  child: Text(long ? widget.fallbackText : initials(widget.fallbackText),
+                      textAlign: TextAlign.center, maxLines: long ? 4 : 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: kPhText, fontWeight: FontWeight.w800, fontSize: long ? 13 : 20, height: long ? 1.25 : null)),
+                );
+              }),
       );
+
+  /// Image de secours si le fournisseur n'en a pas.
+  Widget _instead() => widget.alt?.call() ?? _ph();
 
   @override
   Widget build(BuildContext context) {
     final url = widget.url;
-    Widget img = url.isEmpty || !url.startsWith('http')
-        ? (widget.alt?.call() ?? _ph())
+    Widget img = url.isEmpty || !url.startsWith('http') || DiskImage.isMissing(fitTmdb(url, widget.cacheWidth ?? 500))
+        ? _instead()
         : Image(
             key: ValueKey('$url#$_try'),
             image: netImage(url, widget.cacheWidth ?? 500),
@@ -89,12 +104,12 @@ class _NetImgState extends State<NetImg> {
             gaplessPlayback: true,
             errorBuilder: (_, err, __) {
               _failed(err);
-              return widget.alt?.call() ?? _ph();
+              return _instead();
             },
             // déjà en mémoire : affichée tout de suite ; sinon fondu court depuis l'emplacement (pas de « saut »)
             frameBuilder: (c, child, frame, sync) {
               if (sync) return child;
-              if (frame == null) return _ph();
+              if (frame == null) return _try > 0 ? _instead() : _ph();
               return TweenAnimationBuilder<double>(
                 tween: Tween(begin: 0, end: 1),
                 duration: const Duration(milliseconds: 180),
@@ -107,6 +122,15 @@ class _NetImgState extends State<NetImg> {
     return ClipRRect(borderRadius: BorderRadius.circular(widget.radius), child: img);
   }
 }
+
+/// Affiche TMDB d'un titre, quand celle du fournisseur est absente ou cassée.
+Widget Function() tmdbPoster(Item item, {String title = '', double radius = 10, int? cacheWidth}) => () => MetaBuilder(
+      item: item,
+      builder: (m) {
+        final p = '${m?['poster'] ?? ''}';
+        return NetImg(p.isEmpty ? '' : hires(p, 'w500'), fallbackText: title, radius: radius, cacheWidth: cacheWidth);
+      },
+    );
 
 /// Affiche floutée en fond : décodée minuscule puis agrandie. Même rendu qu'un filtre de flou, mais sans le recalcul
 /// plein écran à chaque image qui faisait saccader les TV.
@@ -299,7 +323,8 @@ class PosterCard extends StatelessWidget {
               border: Border.all(color: on ? kAccent : Colors.transparent, width: 2.5),
             ),
             child: Stack(fit: StackFit.expand, children: [
-              NetImg(item.logo, fallbackText: item.title.isEmpty ? item.name : item.title, radius: 8, cacheWidth: decodeWidth(context, w)),
+              NetImg(item.logo, fallbackText: item.title.isEmpty ? item.name : item.title, radius: 8, cacheWidth: decodeWidth(context, w),
+                  alt: tmdbPoster(item, title: item.title.isEmpty ? item.name : item.title, radius: 8, cacheWidth: decodeWidth(context, w))),
               if (item.logo.isEmpty)
                 Positioned(
                   left: 8, right: 8, bottom: 10,

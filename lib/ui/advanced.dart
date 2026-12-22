@@ -232,8 +232,7 @@ class MaintenanceCard extends StatelessWidget {
     return Wrap(spacing: 10, runSpacing: 10, children: [
       OutlinedButton.icon(
         onPressed: () {
-          final cur = s.currentSource?['id'];
-          if (cur != null) s.setSource('$cur', force: true);
+          s.refreshAll();
           toast(context, 'Actualisation de la liste…');
         },
         icon: const Icon(Icons.refresh),

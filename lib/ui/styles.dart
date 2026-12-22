@@ -212,7 +212,8 @@ class _Poster extends StatelessWidget {
                 border: Border.all(color: on || selected ? kAccent : Colors.transparent, width: 3),
               ),
               child: Stack(fit: StackFit.expand, children: [
-                NetImg(item.logo, fallbackText: t, radius: radius, cacheWidth: decodeWidth(context, width)),
+                NetImg(item.logo, fallbackText: t, radius: radius, cacheWidth: decodeWidth(context, width),
+                    alt: tmdbPoster(item, title: t, radius: radius, cacheWidth: decodeWidth(context, width))),
                 if (item.ratingStr.isNotEmpty)
                   Positioned(left: 6, top: 6, child: Pill('★ ${item.ratingStr}', color: Colors.black.withValues(alpha: .7))),
               ]),

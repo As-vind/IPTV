@@ -97,10 +97,12 @@ Future<RefreshOut> refreshWorker(Map<String, dynamic> a) async {
     }
   } else if (type == 'jellyfin') {
     final cl = JellyfinClient.of(src);
+    final stamp = await cl.stamp();
+    patch.addAll({'token': cl.token, 'uid': cl.uid, 'device': cl.deviceId, 'stamp': stamp});
+    if (oldFp.isNotEmpty && stamp.isNotEmpty && stamp == src['stamp'] && cl.token == src['token']) {
+      return RefreshOut(null, '', '', oldFp, const {}, patch, 0, null); // rien n'a bougé sur le serveur
+    }
     (its, info) = await cl.loadAll();
-    patch['token'] = cl.token;
-    patch['uid'] = cl.uid;
-    patch['device'] = cl.deviceId;
   } else {
     final loc = '${src['url']}'.trim();
     if (httpSchemeRe.hasMatch(loc)) {
