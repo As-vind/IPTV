@@ -156,7 +156,8 @@ class FocusTile extends StatefulWidget {
   final VoidCallback? onLongPress;
   final bool autofocus;
   final double radius;
-  const FocusTile({super.key, required this.builder, this.onTap, this.onLongPress, this.autofocus = false, this.radius = 12});
+  final bool grow; // faux pour une ligne sur toute la largeur : agrandie, elle sortirait de l'écran
+  const FocusTile({super.key, required this.builder, this.onTap, this.onLongPress, this.autofocus = false, this.radius = 12, this.grow = true});
   @override
   State<FocusTile> createState() => _FocusTileState();
 }
@@ -179,7 +180,7 @@ class _FocusTileState extends State<FocusTile> {
       // chaque carte se redessine seule (grossissement au focus) sans redessiner toute la rangée
       child: RepaintBoundary(
         child: AnimatedScale(
-          scale: _focus ? 1.05 : 1.0,
+          scale: _focus && widget.grow ? 1.05 : 1.0,
           duration: const Duration(milliseconds: 140),
           child: widget.builder(on),
         ),
@@ -572,7 +573,7 @@ class Section extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pad = isWide(context) ? 32.0 : 16.0;
-    return Padding(
+    return FocusSection(id: 'section-$title', child: Padding(
       padding: const EdgeInsets.only(top: 22),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (title.isNotEmpty)
@@ -610,7 +611,7 @@ class Section extends StatelessWidget {
           ),
         ),
       ]),
-    );
+    ));
   }
 }
 

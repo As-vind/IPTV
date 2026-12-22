@@ -29,7 +29,10 @@ class FocusSection extends StatelessWidget {
 /// et y reviennent à la dernière case choisie.
 class FocusZone extends StatefulWidget {
   final Widget child;
-  const FocusZone({super.key, required this.child});
+
+  /// Panneau posé à côté du contenu : en bas de ce panneau, la flèche bas ramène au contenu au lieu de rester bloquée.
+  final bool aside;
+  const FocusZone({super.key, this.aside = false, required this.child});
   @override
   State<FocusZone> createState() => FocusZoneState();
 }
@@ -45,6 +48,14 @@ class FocusEntry extends StatelessWidget {
   final bool selected;
   final Widget child;
   const FocusEntry({super.key, required this.selected, required this.child});
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+/// Contenu principal d'une page (affiches d'un acteur, grille d'une catégorie) : la sélection s'y pose à l'ouverture.
+class FocusFirst extends StatelessWidget {
+  final Widget child;
+  const FocusFirst({super.key, required this.child});
   @override
   Widget build(BuildContext context) => child;
 }
@@ -70,6 +81,8 @@ class _Spot {
   Element? section;
   FocusZoneState? zone;
   bool selected = false;
+  bool first = false; // dans le contenu principal de la page
+  bool bar = false; // dans la barre de titre (bouton retour)
 
   _Spot(this.node, this.rect, Element context) {
     void visit(Element e) {
@@ -78,6 +91,10 @@ class _Spot {
         section ??= e;
       } else if (w is FocusEntry) {
         selected = w.selected;
+      } else if (w is FocusFirst) {
+        first = true;
+      } else if (w is PreferredSizeWidget) {
+        bar = true;
       } else if (e is StatefulElement) {
         final st = e.state;
         if (st is ScrollableState) lists.add(st);
@@ -182,7 +199,7 @@ class SmoothTraversalPolicy extends ReadingOrderTraversalPolicy {
     final node = scope.focusedChild ?? (currentNode is FocusScopeNode ? null : currentNode);
     // sélection perdue (contenu remplacé) : la flèche la retrouve au lieu de repartir du menu
     if (node == null || !(node.context?.mounted ?? false)) {
-      return FocusKeeper.restore(scope) || super.inDirection(currentNode, direction);
+      return FocusKeeper.restore(scope) || FocusKeeper.enter(scope) || super.inDirection(currentNode, direction);
     }
     return _move(scope, node, direction, 0);
   }
@@ -211,7 +228,8 @@ class SmoothTraversalPolicy extends ReadingOrderTraversalPolicy {
         ..scheduleFrame();
       return true;
     }
-    final other = _otherZone(board, cur, d);
+    final other = _otherZone(board, cur, d) ??
+        (d == TraversalDirection.down && (cur.zone?.widget.aside ?? false) ? _otherZone(board, cur, TraversalDirection.left) : null);
     if (other != null) {
       _go(other, cur, vertical);
       return true;
@@ -551,6 +569,9 @@ class FocusKeeper extends StatefulWidget {
 
   static bool restore(FocusScopeNode scope) => _active?._restore(scope) ?? false;
 
+  /// Page ouverte sans sélection : la pose sur son contenu.
+  static bool enter(FocusScopeNode scope) => _active?._enter(scope) ?? false;
+
   @override
   State<FocusKeeper> createState() => _FocusKeeperState();
 }
@@ -563,6 +584,7 @@ class _FocusKeeperState extends State<FocusKeeper> {
   FocusZoneState? _zone;
   double _at = 0;
   bool _planned = false;
+  bool _waiting = false;
 
   @override
   void initState() {
@@ -624,7 +646,7 @@ class _FocusKeeperState extends State<FocusKeeper> {
   void _check() {
     final f = FocusManager.instance.primaryFocus;
     if (f is FocusScopeNode) {
-      if (identical(f, _scope)) _restore(f);
+      identical(f, _scope) ? _restore(f) : _enter(f);
       return;
     }
     final ctx = f?.context;
@@ -634,6 +656,37 @@ class _FocusKeeperState extends State<FocusKeeper> {
     if (r == null || (r.top - _rect.top).abs() < 2 && (r.left - _rect.left).abs() < 2) return;
     revealFocused(ctx, animate: false);
     _note(f);
+  }
+
+  /// Page encore vide (chargement) : on regarde de nouveau à la prochaine image affichée, sans en provoquer une.
+  void _wait() {
+    if (_waiting) return;
+    _waiting = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _waiting = false;
+      if (mounted && _remote) _check();
+    });
+  }
+
+  /// Première sélection d'une page, d'un menu ou d'une fenêtre qui vient de s'ouvrir. Sans elle, la première flèche
+  /// partait sur le bouton retour et il fallait plusieurs appuis pour atteindre les films.
+  bool _enter(FocusScopeNode scope) {
+    final ctx = scope.context;
+    if (ctx == null || !ctx.mounted || !(ModalRoute.of(ctx)?.isCurrent ?? false)) return false;
+    final board = _Board(scope);
+    if (board.spots.any((s) => s.zone != null)) return false; // écran principal : la première flèche part du menu
+    final all = [for (final s in board.spots) if (!s.bar && board.visible(s, null)) s];
+    var pool = [for (final s in all) if (s.first) s];
+    if (pool.isEmpty) pool = all;
+    if (pool.isEmpty) {
+      _wait();
+      return false;
+    }
+    pool.reduce((a, b) {
+      final dy = b.rect.top - a.rect.top;
+      return dy < -8 || dy <= 8 && b.rect.left < a.rect.left ? b : a;
+    }).node.requestFocus();
+    return true;
   }
 
   bool _restore(FocusScopeNode scope) {

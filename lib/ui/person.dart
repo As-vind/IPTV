@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
 import '../core/text.dart';
+import 'focus_scroll.dart';
 import 'nav.dart';
 import 'scope.dart';
 import 'theme.dart';
@@ -96,7 +97,7 @@ class _PersonScreenState extends State<PersonScreen> {
     series.sort((a, b) => avail(a).compareTo(avail(b)));
     final pw = PosterCard.width(context);
 
-    Widget creditRow(String title, List<Map<String, dynamic>> lst) => Section(
+    Widget creditRow(String title, List<Map<String, dynamic>> lst) => FocusFirst(child: Section(
           title: title,
           height: pw * 1.5 + 46,
           count: lst.length > 60 ? 60 : lst.length,
@@ -117,7 +118,7 @@ class _PersonScreenState extends State<PersonScreen> {
               ]),
             );
           },
-        );
+        ));
 
     return Scaffold(
       appBar: AppBar(title: Text(widget.name)),
@@ -168,10 +169,10 @@ class _PersonScreenState extends State<PersonScreen> {
           ),
         ),
         if (local.isNotEmpty)
-          Section(
+          FocusFirst(child: Section(
             title: 'Dans votre liste', height: pw * 1.5 + 46, count: local.length,
             itemBuilder: (c, i) => PosterCard(item: local[i], onTap: () => openItem(c, local[i])),
-          ),
+          )),
         if (films.isNotEmpty) creditRow('Filmographie · Films', films),
         if (series.isNotEmpty) creditRow('Filmographie · Séries', series),
       ]),

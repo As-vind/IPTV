@@ -262,7 +262,8 @@ ThemeData buildTheme({bool light = false, bool paper = false, bool gallery = fal
       ),
     ),
     listTileTheme: ListTileThemeData(selectedColor: p.sel, iconColor: p.ink, textColor: p.text),
-    focusColor: p.ink.withValues(alpha: 0.16),
+    // menus déroulants et listes : ligne choisie bien visible de loin
+    focusColor: p.sel.withValues(alpha: light ? .3 : .65),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: p.sel, linearTrackColor: p.ink.withValues(alpha: .12)),
   );
 }

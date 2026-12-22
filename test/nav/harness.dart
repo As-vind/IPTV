@@ -1,10 +1,12 @@
 // Parcours complet d'une interface à la télécommande, réglée comme sur une vraie TV (interface réduite) :
 // aucune rangée ni aucune case sautée, dans les deux sens, touche par touche ou maintenue.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iptv_player/core/store.dart';
+import 'package:iptv_player/core/text.dart';
 import 'package:iptv_player/main.dart';
 import 'package:iptv_player/ui/focus_scroll.dart';
 import 'package:iptv_player/ui/pages.dart';
@@ -38,7 +40,7 @@ class TvBench {
   late Directory dir;
   late AppState s;
 
-  Future<void> setUp({int movies = 400}) async {
+  Future<void> setUp({int movies = 400, bool warm = true}) async {
     TestWidgetsFlutterBinding.ensureInitialized();
     await loadFonts();
     dir = await Directory.systemTemp.createTemp('nav');
@@ -63,6 +65,27 @@ class TvBench {
         await s.tmdbList(n, (a, b) async => res);
       }
       await s.tmdbList('providers-$tk', (a, b) async => [{'id': 8, 'logo': ''}]);
+    }
+    // fiches complètes (résumé, distribution) : les portraits sont là, comme sur la TV
+    for (final k in ['movie', 'series']) {
+      final shown = {...s.recent(k, 60), ...s.newestFirst(k).take(60), ...s.topRated(k).take(60), ...s.byKind[k]!.take(60)};
+      for (final it in shown) {
+        final n = shown.length % 5 + it.title.length % 9; // de 3 à 12 personnes selon le titre
+        final key = 'v3|$k|${s.currentSource?['id']}|${it.url}|${s.lang}|${s.tmdbKey.isNotEmpty}';
+        File('${dir.path}/meta/${fnv(key)}.json').writeAsStringSync(jsonEncode({
+          'kind': k, 'title': it.title, 'year': '2024', 'overview': 'Un résumé de quelques lignes pour ce titre. ' * 6,
+          'genres': ['Drame'], 'rating': 7.8, 'runtime': 112, 'backdrop': '', 'poster': '', 'trailer': 'https://x/v',
+          'cast': [for (var j = 0; j < 3 + n; j++) {'name': 'Prénom Nom $j', 'role': 'Rôle $j', 'photo': '', 'tmdb_id': j + 1}],
+          if (k == 'series')
+            'seasons': [
+              for (var sn = 1; sn <= 3; sn++)
+                {'number': sn, 'name': 'Saison $sn', 'episodes': [
+                  for (var e = 1; e <= 8; e++) {'num': e, 'name': 'Épisode $e', 'url': '${it.url}?$sn-$e', 'plot': 'Résumé.', 'opts': <String>[]},
+                ]},
+            ],
+        }));
+        if (warm) await s.meta(it);
+      }
     }
     await s.tmdbList('people', (a, b) async => [for (var i = 0; i < 20; i++) {'name': 'Acteur $i', 'photo': '', 'tmdb_id': i + 1}]);
   }

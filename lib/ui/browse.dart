@@ -5,6 +5,7 @@ import '../core/countries.dart';
 import '../core/models.dart';
 import '../core/store.dart';
 import '../core/text.dart';
+import 'focus_scroll.dart';
 import 'nav.dart';
 import 'scope.dart';
 import 'theme.dart';
@@ -192,7 +193,7 @@ class _BrowseViewState extends State<BrowseView> {
       Expanded(
         child: res.isEmpty
             ? Center(child: Text(pool.isEmpty ? 'Rien ici pour le moment.' : 'Aucun résultat.', style: TextStyle(color: kMuted)))
-            : GridView.builder(
+            : FocusFirst(child: GridView.builder(
                 padding: EdgeInsets.fromLTRB(pad, 8, pad, 70),
                 gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: cardW + 14,
@@ -209,7 +210,7 @@ class _BrowseViewState extends State<BrowseView> {
                         : PosterCard(item: it, fav: s.isFav(it.url), onTap: () => openItem(c, it)),
                   );
                 },
-              ),
+              )),
       ),
     ]);
   }

@@ -415,7 +415,7 @@ class _MosaicPageState extends State<MosaicPage> {
       if (!panel || items.isEmpty) return grid;
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Expanded(child: FocusZone(child: grid)),
-        FocusZone(child: Container(
+        FocusZone(aside: true, child: Container(
           width: w > 1500 ? 400 : 350,
           decoration: BoxDecoration(color: kPanel, border: Border(left: BorderSide(color: kBorder))),
           child: ValueListenableBuilder(

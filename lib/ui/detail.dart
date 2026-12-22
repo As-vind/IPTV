@@ -193,34 +193,41 @@ class _DetailScreenState extends State<DetailScreen> {
           ])),
         ),
       const SizedBox(height: 16),
+      // une clé par bouton : quand la bande-annonce arrive, la sélection reste sur le bouton choisi
       Wrap(spacing: 10, runSpacing: 10, children: [
         FilledButton.icon(
+          key: const ValueKey('play'),
           autofocus: true,
-          onPressed: (_series && nSeasons == 0) ? null : () => _play(s),
+          // actif pendant le chargement : la sélection s'y pose dès l'ouverture de la fiche
+          onPressed: _series && nSeasons == 0 ? (_loading ? () {} : null) : () => _play(s),
           icon: const Icon(Icons.play_arrow),
           label: Text(playLabel),
         ),
         if (showRestart)
-          OutlinedButton.icon(onPressed: () => _play(s, restart: true), icon: const Icon(Icons.replay), label: const Text('Depuis le début')),
+          OutlinedButton.icon(key: const ValueKey('restart'), onPressed: () => _play(s, restart: true), icon: const Icon(Icons.replay), label: const Text('Depuis le début')),
         for (final other in s.alternates(widget.item).take(3))
           OutlinedButton.icon(
+            key: ValueKey(other.url),
             onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => DetailScreen(item: other))),
             icon: Icon(s.isLocal(other) ? Icons.home_work_outlined : Icons.live_tv_outlined),
             label: Text('Aussi sur ${s.isLocal(other) ? s.sourceName(other) : prettyGroup(other.group)}'),
           ),
         if ('${m?['trailer'] ?? ''}'.isNotEmpty)
           OutlinedButton.icon(
+            key: const ValueKey('trailer'),
             onPressed: () => openWeb(context, '${m!['trailer']}', 'Bande-annonce', app: true),
             icon: const Icon(Icons.movie_creation_outlined),
             label: const Text('Bande-annonce'),
           ),
         OutlinedButton.icon(
+          key: const ValueKey('list'),
           onPressed: () => s.toggleFavorite(widget.item.url),
           icon: Icon(fav ? Icons.favorite : Icons.favorite_border, color: fav ? kAccent : null),
           label: Text(fav ? 'Dans Ma liste' : 'Ma liste'),
         ),
         if (s.downloadsEnabled)
         AnimatedBuilder(
+          key: const ValueKey('download'),
           animation: s.downloads,
           builder: (c, _) => OutlinedButton.icon(
             onPressed: (_series && nSeasons == 0) ? null : () => _download(s),
@@ -393,6 +400,7 @@ class _DetailScreenState extends State<DetailScreen> {
         Padding(
           padding: EdgeInsets.symmetric(horizontal: pad - 8, vertical: 2),
           child: FocusTile(
+            grow: false,
             onTap: () => playItems(context, _episodeItems(_season), j),
             builder: (on) {
               final e = eps[j];
